@@ -62,7 +62,23 @@ for (let k = 1; k < 4; k++) jump = Math.max(jump, Math.abs(y[0][k * sr / 2] - y[
 for (let i = 1000; i < 5000; i++) typical = Math.max(typical, Math.abs(y[0][i] - y[0][i - 1]));
 check('ループ: 継ぎ目に段差がない', jump <= typical * 1.5, jump.toFixed(4) + ' / ' + typical.toFixed(4));
 y = T.loop(sine(437, 0.2), P('loop', { len: 5, repeats: 2 }), ctx());
-check('ループ: 素材より長いループ長は素材の長さ', y[0].length === Math.round(sr * 0.2) * 2, y[0].length);
+check('ループ: 素材より長いループ長は、手前のクロスフェード分を引いた長さ', y[0].length === (Math.round(sr * 0.2) - Math.round(sr * 0.05)) * 2, y[0].length);
+// ループ長が素材と同じでも、継ぎ目でプチッといわない
+y = T.loop(sine(437, 1), P('loop', { len: 1, xf: 0.02, repeats: 3, start: 0 }), ctx());
+{ const L = y[0].length / 3; let j2 = 0, ty = 0; for (let k = 1; k < 3; k++) j2 = Math.max(j2, Math.abs(y[0][k * L] - y[0][k * L - 1])); for (let i = 1000; i < 5000; i++) ty = Math.max(ty, Math.abs(y[0][i] - y[0][i - 1]));
+  check('ループ: 素材いっぱいの長さでも継ぎ目が滑らか', j2 <= ty * 1.5, j2.toFixed(4) + ' / ' + ty.toFixed(4)); }
+// 伸縮の大きさ(ノイズで ±2dB)
+{ const nz = noise(3); const st = T.stretch(nz, P('stretch', { factor: 4 }), ctx()); const d = 20 * Math.log10(rms(st[0], sr, st[0].length - sr) / rms(nz[0]));
+  check('伸縮: 大きさが保たれる(ノイズ ±2dB)', Math.abs(d) < 2, d.toFixed(2) + 'dB'); }
+// 位置100%でも粒が途中で切れない
+{ const g = T.grain(sine(300, 2), P('grain', { pos: 1, spread: 0, grain: 0.1, density: 20, len: 3 }), ctx()); let mj = 0; for (let i = 1; i < g[0].length; i++) mj = Math.max(mj, Math.abs(g[0][i] - g[0][i - 1]));
+  check('グラニュラー: 終わりの位置でもプチッといわない', mj < 0.06, mj.toFixed(3)); }
+// 極端な値でも、途中の長さが出力の上限を超えない
+{ const big = sine(440, 20); let [z, ms2] = time(() => T.pitch(big, P('pitch', { mode: 'indep', speed: 0.25, pitch: 24 }), ctx(1, { maxOut: sr * 30 })));
+  check('独立 ×0.25 +24半音: 上限で止まる', z[0].length === sr * 30 && finite(z), z[0].length + ' ' + ms2 + 'ms');
+  [z] = time(() => T.pitch(big, P('pitch', { mode: 'tape', speed: 0.25 }), ctx(1, { maxOut: sr * 30 })));
+  check('テープ風 ×0.25: 上限で止まる', z[0].length === sr * 30); }
+{ const g = time(() => T.grain(noise(10), P('grain', { density: 200, grain: 0.5, len: 30, pitchJit: 6 }), ctx())); check('グラニュラー 最大設定でも重くなりすぎない(30秒が3秒以内)', g[1] < 3000, g[1] + 'ms'); }
 
 // ---------- リバース ----------
 const ramp = [Float32Array.from({ length: 1000 }, (_, i) => i / 1000)];

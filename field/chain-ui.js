@@ -250,6 +250,8 @@ function bindList() {
     drawPad(m);
   });
   box.addEventListener('pointerdown', onDown);
+  // 持ち上げたカードを指で動かすとき、ページがスクロールしないように(touch-action は触った瞬間にしか効かない)
+  box.addEventListener('touchmove', (e) => { if (drag && (drag.kind === 'reorder' || drag.kind === 'knob' || drag.kind === 'xy' || drag.kind === 'cv') && e.cancelable) e.preventDefault(); }, { passive: false });
 }
 function refreshDetails(m) {
   document.querySelectorAll('.mod.open .drow').forEach((row) => {
@@ -282,10 +284,8 @@ function onDown(e) {
   const m = find(modEl.dataset.id);
   const kn = e.target.closest('.knob'), xy = e.target.closest('.xy'), cv = e.target.closest('canvas.cv'), head = e.target.closest('.mod-head');
   if (kn) {
-    const q = paramDef(m.type, kn.dataset.k), now = Date.now();
-    if (now - lastTap < 320) { setParam(m, q.key, q.def == null ? null : q.def); refreshKnob(m, q); lastTap = 0; return; } // 2回タップで元に戻す
-    lastTap = now;
-    drag = { kind: 'knob', m, q, y: e.clientY, x: e.clientX, u: toUnit(q, cur(m, q)), id: e.pointerId, el: kn, fine: 1 };
+    const q = paramDef(m.type, kn.dataset.k);
+    drag = { kind: 'knob', m, q, y: e.clientY, x: e.clientX, y0: e.clientY, x0: e.clientX, t0: Date.now(), u: toUnit(q, cur(m, q)), id: e.pointerId, el: kn, fine: 1 };
   } else if (xy) {
     drag = { kind: 'xy', m, el: xy, id: e.pointerId };
     moveXY(e);
@@ -359,6 +359,15 @@ function onUp(e) {
   drag = null;
   if (d.cap) { d.cap.removeEventListener('pointermove', onMove); d.cap.removeEventListener('pointerup', onUp); d.cap.removeEventListener('pointercancel', onUp); }
   if (d.kind === 'cv') { setParam(d.m, 'points', d.m.params.points); return; }
+  if (d.kind === 'knob') {
+    // 動かさずに短く触った「タップ」だけを数え、2回続いたら元に戻す
+    const tap = Math.abs(e.clientX - d.x0) < 6 && Math.abs(e.clientY - d.y0) < 6 && Date.now() - d.t0 < 250;
+    if (!tap) { lastTap = 0; return; }
+    const now = Date.now();
+    if (now - lastTap < 350) { setParam(d.m, d.q.key, d.q.def == null ? null : d.q.def); refreshKnob(d.m, d.q); lastTap = 0; }
+    else lastTap = now;
+    return;
+  }
   if (d.kind === 'reorder') {
     // 落とした高さで並び順を決める
     const cards = [...document.querySelectorAll('#c-list .mod')];

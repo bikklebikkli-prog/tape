@@ -64,8 +64,8 @@ export function readAt(x, pos, K) {
 }
 
 // 一定の速さで読み直す(rate>1 で速く・高く、短くなる)
-export function resample(planes, rate, progress) {
-  const n = lenOf(planes), m = Math.max(1, Math.floor(n / rate));
+export function resample(planes, rate, progress, maxOut = Infinity) {
+  const n = lenOf(planes), m = Math.max(1, Math.min(maxOut, Math.floor(n / rate)));
   const K = kernel(Math.min(1, 1 / rate));
   const out = planesOf(planes.length, m);
   for (let j = 0; j < m; j++) {
@@ -79,24 +79,27 @@ export function resample(planes, rate, progress) {
 // 速さを変えながら読む。rateAt(入力の位置) が速さ。maxOut を超えたら打ち切る
 export function resampleVar(planes, rateAt, maxOut, progress) {
   const n = lenOf(planes), C = planes.length;
-  let cap = Math.min(maxOut, Math.max(1024, n)), out = planesOf(C, cap);
+  // 先に長さだけ数える(読まないので速い)。ちょうどの大きさで作って、無駄に大きく取らない
+  let cnt = 0;
+  for (let p = 0, r = 1; p < n && cnt < maxOut; cnt++, p += r) if ((cnt & 127) === 0) r = Math.max(0.01, rateAt(p));
+  const out = planesOf(C, Math.max(1, cnt));
   let pos = 0, j = 0, K = kernel(1), rate = 1;
-  while (pos < n && j < maxOut) {
+  while (pos < n && j < cnt) {
     if ((j & 127) === 0) { rate = Math.max(0.01, rateAt(pos)); K = kernel(Math.min(1, 1 / rate)); }
-    if (j >= cap) { const nc = Math.min(maxOut, cap * 2); out = out.map((o) => { const x = new Float32Array(nc); x.set(o); return x; }); cap = nc; }
     for (let c = 0; c < C; c++) out[c][j] = readAt(planes[c], pos, K);
     j++; pos += rate;
     if (progress && (j & 32767) === 0) progress(Math.min(1, pos / n));
   }
-  return out.map((o) => o.slice(0, j));
+  return j === cnt ? out : out.map((o) => o.slice(0, j));
 }
 
 // ---------- 音程を変えずに長さを変える(WSOLA) ----------
 // factor = 出力の長さ / 入力の長さ
-export function wsola(planes, factor, sr, progress) {
+export function wsola(planes, factor, sr, progress, maxOut = Infinity) {
   const n = lenOf(planes), C = planes.length;
   const N = Math.pow(2, Math.round(Math.log2(sr * 0.046))), Hs = N >> 1, Ha = Hs / factor, D = N >> 2;
-  const outLen = Math.max(1, Math.round(n * factor));
+  const outLen = Math.max(1, Math.min(maxOut, Math.round(n * factor)));
+  const wsum = new Float32Array(outLen + N); // 窓の重なりで割って、頭と終わりが小さくならないように
   const out = planesOf(C, outLen + N);
   const win = new Float32Array(N);
   for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
@@ -122,9 +125,10 @@ export function wsola(planes, factor, sr, progress) {
       const x = planes[c], y = out[c];
       for (let i = 0; i < N; i++) { const j = best + i; if (j >= 0 && j < n && o + i < y.length) y[o + i] += x[j] * win[i]; }
     }
+    for (let i = 0; i < N && o + i < wsum.length; i++) wsum[o + i] += win[i];
     if (progress && (k & 63) === 0) progress(o / outLen);
   }
-  return out.map((y) => y.slice(0, outLen));
+  return out.map((y) => { const z = y.slice(0, outLen); for (let i = 0; i < outLen; i++) z[i] /= Math.max(wsum[i], 0.05); return z; });
 }
 
 // ---------- FFT(基数2) ----------

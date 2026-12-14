@@ -4,10 +4,10 @@ const CANCELLED = '__cancelled__';
 import { putTake, getTake, listTakes, deleteTake, putPeaks, getPeaks } from './lib/db.js';
 import { getTakeFile, peaksFromFile, deleteTakeFile, listTakeFiles, deleteFileNamed } from './lib/store.js';
 import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
-import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob } from './edit.js';
+import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob, cancelPreview } from './edit.js';
 import { initDub, openDub, dubState, resolveDest, fileName } from './dub.js';
 
-export const VERSION = 'field-0.6.0';
+export const VERSION = 'field-0.6.1';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();
@@ -117,6 +117,7 @@ function setRecUi(on) {
 async function startRec() {
   if (S.phase !== 'idle') return;
   if (dubState.running) { toast('ダビング中は録音できません(終わるか、やめるを押してから)'); return; }
+  cancelPreview(); // 加工の試聴の計算を止めて、録音に力を回す
   S.phase = 'starting';
   const sess = { cancel: false, note: '', marks: [], take: null, release: null };
   S.session = sess;

@@ -77,6 +77,7 @@ async function run(job) {
       const before = lenOf(planes);
       planes = fn(planes, m.params, ctx);
       if (lenOf(planes) !== before || m.type === 'cut') marks = [];
+      else if (m.type === 'reverse' && m.params.mode === 'all') marks = marks.map((x) => before - x).reverse();
       if (lenOf(planes) > job.maxOut) planes = planes.map((x) => x.slice(0, job.maxOut));
       if (!lenOf(planes)) break;
     }

@@ -5,12 +5,18 @@ import { resample, resampleVar, wsola, fft, planesOf, lenOf, edgeFade, concat, r
 // ピッチと速度。テープ風は速度と音程が一緒に変わる。独立は別々に変える
 export function pitch(planes, P, ctx) {
   const s = P.speed;
-  if (P.mode === 'tape') return Math.abs(s - 1) < 1e-4 ? planes : resample(planes, s, ctx.progress);
+  if (P.mode === 'tape') return Math.abs(s - 1) < 1e-4 ? planes : resample(planes, s, ctx.progress, ctx.maxOut);
   const pf = Math.pow(2, P.pitch / 12);
   if (Math.abs(pf - 1) < 1e-4 && Math.abs(s - 1) < 1e-4) return planes;
-  // 長さを pf/s 倍にしてから、pf 倍速で読む → 長さは 1/s、音程は pf 倍
-  const st = wsola(planes, pf / s, ctx.sr, (r) => ctx.progress(r * 0.7));
-  return Math.abs(pf - 1) < 1e-4 ? st : resample(st, pf, (r) => ctx.progress(0.7 + r * 0.3));
+  if (Math.abs(pf - 1) < 1e-4) return wsola(planes, 1 / s, ctx.sr, ctx.progress, ctx.maxOut);
+  // 音程を上げるときは先に速く読んで(短くして)から伸ばす。下げるときは先に伸ばしてから遅く読む
+  // どちらでも途中の長さが出力より長くならない → 長さは 1/s、音程は pf 倍
+  if (pf > 1) {
+    const hi = resample(planes, pf, (r) => ctx.progress(r * 0.3));
+    return wsola(hi, pf / s, ctx.sr, (r) => ctx.progress(0.3 + r * 0.7), ctx.maxOut);
+  }
+  const st = wsola(planes, pf / s, ctx.sr, (r) => ctx.progress(r * 0.7), Math.ceil(ctx.maxOut * pf) + 64);
+  return resample(st, pf, (r) => ctx.progress(0.7 + r * 0.3), ctx.maxOut);
 }
 
 // 伸縮(Paulstretch 系)。周波数ごとの大きさを残し、位相をばらばらにして長く引き延ばす
@@ -23,14 +29,14 @@ export function stretch(planes, P, ctx) {
   const out = planesOf(C, outLen + W);
   const win = new Float32Array(W);
   for (let i = 0; i < W; i++) { const x = (2 * i) / (W - 1) - 1; win[i] = Math.pow(Math.max(0, 1 - x * x), 1.25); }
-  let wsum = 0; // 重なりの補正(窓の2乗の重なりの平均)
-  for (let i = 0; i < H; i++) for (let k = i; k < W; k += H) wsum += win[k] * win[k];
-  wsum /= H;
+  // 大きさの補正: 位相がばらばらの枠どうしは、足すと2乗で効く
+  let w2 = 0; for (let i = 0; i < W; i++) w2 += win[i] * win[i];
+  const wsum = (w2 / W) * Math.sqrt(W / H);
   const re = new Float64Array(W), im = new Float64Array(W), ph = new Float64Array(W);
   const r = ctx.rng;
-  const frames = Math.ceil(outLen / H) + 1;
-  for (let f = 0; f < frames; f++) {
-    const inPos = Math.floor((f * H) / P.factor) - (W >> 1);
+  const frames = Math.ceil(outLen / H) + 3;
+  for (let f = -1; f < frames; f++) { // 頭と終わりも重なりがそろうよう、前後に1枠ずつ多く
+    const inPos = Math.floor((Math.max(0, f) * H) / P.factor) - (W >> 1);
     for (let k = 0; k < W; k++) ph[k] = r() * 2 * Math.PI; // 左右で同じ位相(広がりすぎないように)
     for (let c = 0; c < C; c++) {
       const x = planes[c];
@@ -46,7 +52,7 @@ export function stretch(planes, P, ctx) {
       const y = out[c], o = f * H - (W >> 1);
       for (let i = 0; i < W; i++) { const j = o + i; if (j >= 0 && j < y.length) y[j] += (re[i] * win[i]) / wsum; }
     }
-    if ((f & 15) === 0) ctx.progress(f / frames);
+    if ((f & 15) === 0) ctx.progress(Math.max(0, f) / frames);
   }
   const res = out.map((y) => y.slice(0, outLen));
   edgeFade(res, Math.round(sr * 0.01));
@@ -58,20 +64,21 @@ export function grain(planes, P, ctx) {
   const { sr } = ctx, n = lenOf(planes), C = planes.length, r = ctx.rng;
   const outLen = Math.min(Math.round(P.len * sr), ctx.maxOut);
   const out = planesOf(C, outLen);
-  const g = Math.max(16, Math.round(P.grain * sr));
-  const count = Math.max(1, Math.round(P.density * (outLen / sr)));
-  const overlap = Math.max(1, P.density * P.grain);
+  const g = Math.max(16, Math.min(n, Math.round(P.grain * sr)));
+  // 重なりは最大16枚まで(それ以上は聞こえ方がほぼ変わらず、計算だけ重くなる)
+  const count = Math.max(1, Math.min(Math.round(P.density * (outLen / sr)), Math.floor((outLen * 16) / g)));
+  const overlap = Math.max(1, (count * g) / outLen);
   const amp = 1 / Math.sqrt(overlap);
-  const K = kernel(1);
   for (let k = 0; k < count; k++) {
     const t = Math.floor(r() * Math.max(1, outLen - g));
     const center = P.pos * n + (r() * 2 - 1) * P.spread * n * 0.5;
     const rate = P.pitchJit > 0 ? Math.pow(2, ((r() * 2 - 1) * P.pitchJit) / 12) : 1;
-    const src0 = Math.max(0, Math.min(n - 1, center - (g * rate) / 2));
+    const src0 = Math.max(0, Math.min(n - 2 - g * rate, center - (g * rate) / 2)); // 粒が途中で切れないように
     for (let i = 0; i < g && t + i < outLen; i++) {
       const w = (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / g)) * amp, pos = src0 + i * rate;
-      if (pos >= n) break;
-      for (let c = 0; c < C; c++) out[c][t + i] += (rate === 1 ? planes[c][Math.floor(pos)] : readAt(planes[c], pos, K)) * w;
+      if (pos >= n - 1) break;
+      const p0 = Math.floor(pos), fr = pos - p0;
+      for (let c = 0; c < C; c++) { const x = planes[c]; out[c][t + i] += (fr ? x[p0] + (x[p0 + 1] - x[p0]) * fr : x[p0]) * w; }
     }
     if ((k & 255) === 0) ctx.progress(k / count);
   }
@@ -84,22 +91,25 @@ export function loop(planes, P, ctx) {
   const { sr } = ctx, n = lenOf(planes), C = planes.length;
   const L = Math.max(32, Math.min(n, Math.round(P.len * sr)));
   let xf = Math.max(8, Math.min(Math.round(P.xf * sr), L >> 1));
-  let s = Math.round(P.start * Math.max(0, n - L));
-  // 始まりの手前に、クロスフェードの分だけ音が必要
-  if (s < xf) { s = Math.min(xf, Math.max(0, n - L)); xf = Math.max(8, Math.min(xf, s)); }
-  const cyc = planesOf(C, L);
+  // 始まりの手前に、クロスフェードの分だけ音が必要。足りなければループを短くする
+  let Lc = L;
+  if (n - Lc < xf) Lc = Math.max(32, n - xf);
+  xf = Math.max(8, Math.min(xf, Lc >> 1, n - Lc));
+  let s = Math.max(xf, Math.round(P.start * Math.max(0, n - Lc)));
+  if (s + Lc > n) s = n - Lc;
+  const cyc = planesOf(C, Lc);
   for (let c = 0; c < C; c++) {
     const x = planes[c], y = cyc[c];
-    for (let i = 0; i < L; i++) y[i] = x[s + i] || 0;
+    for (let i = 0; i < Lc; i++) y[i] = x[s + i] || 0;
     if (s >= xf) {
       // ループの最後の xf を、始まりの手前 xf と混ぜる(一定の大きさで)
       for (let i = 0; i < xf; i++) {
         const a = (i + 0.5) / xf, gIn = Math.sin((a * Math.PI) / 2), gOut = Math.cos((a * Math.PI) / 2);
-        y[L - xf + i] = (x[s + L - xf + i] || 0) * gOut + (x[s - xf + i] || 0) * gIn;
+        y[Lc - xf + i] = (x[s + Lc - xf + i] || 0) * gOut + (x[s - xf + i] || 0) * gIn;
       }
     }
   }
-  const reps = Math.max(1, Math.min(Math.round(P.repeats), Math.floor(ctx.maxOut / L)));
+  const reps = Math.max(1, Math.min(Math.round(P.repeats), Math.floor(ctx.maxOut / Lc)));
   return concat(Array.from({ length: reps }, () => cyc), C);
 }
 
