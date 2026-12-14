@@ -37,7 +37,7 @@ function open() {
       res(db);
     };
     r.onerror = () => { dbp = null; rej(r.error || new Error('データベースを開けません')); };
-    r.onblocked = () => { dbp = null; rej(new Error('データベースが別の画面で使用中です。ほかの画面を閉じてください')); };
+    r.onblocked = () => { console.warn('古い版の画面が開いているため、データベースの更新を待っています'); };
   });
   return dbp;
 }

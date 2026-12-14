@@ -1,10 +1,11 @@
 // FIELD(素材アプリ)ステップ1: 録る → 保存 → カセット棚 → 試聴
 import { Recorder, Player, primeCtx } from './lib/audio.js';
+const CANCELLED = '__cancelled__';
 import { putTake, getTake, listTakes, deleteTake, putPeaks, getPeaks } from './lib/db.js';
 import { getTakeFile, peaksFromFile, deleteTakeFile, listTakeFiles } from './lib/store.js';
 import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
 
-export const VERSION = 'field-0.2.0';
+export const VERSION = 'field-0.2.1';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();
@@ -140,11 +141,11 @@ async function startRec() {
     Object.assign(take, { sampleRate: info.sampleRate, channels: info.channels, deviceLabel: info.deviceLabel, processingOff: info.processingOff });
     await putTake(take);
     $('rec-input').textContent = '入力:' + (S.mode === 'mat' ? (info.processingOff ? '処理オフ' : '処理が残る可能性') : '処理あり') + ' · ' + (info.channels === 2 ? 'ステレオ' : 'モノ');
+    if (sess.cancel || document.visibilityState === 'hidden') throw new Error(CANCELLED);
     S.phase = 'recording';
     holdScreen(true);
     setStatus('録音中', true);
     renderMarks();
-    if (sess.cancel || document.visibilityState === 'hidden') stopRec(sess.note || (sess.cancel ? '' : '画面を離れたので録音を止めて'));
   } catch (e) {
     if (recorder.active) await recorder.stop().catch(() => {});
     if (sess.take) { await deleteTake(sess.take.id).catch(() => {}); await deleteTakeFile(sess.take.id).catch(() => {}); }
@@ -154,12 +155,14 @@ async function startRec() {
     setStatus('待機中', false);
     holdScreen(false);
     showNextCode();
-    toast(e && e.name === 'NotAllowedError' ? 'マイクの使用が許可されていません' : '録音を始められません: ' + errText(e), 4000);
+    if (e && e.message === CANCELLED) toast(sess.note ? sess.note + ' 録音を取り消しました' : '録音を取り消しました');
+    else toast(e && e.name === 'NotAllowedError' ? 'マイクの使用が許可されていません' : '録音を始められません: ' + errText(e), 4000);
+    afterIdle();
   }
 }
 
 async function stopRec(note) {
-  if (S.phase === 'starting') { S.session.cancel = true; S.session.note = note || ''; return; }
+  if (S.phase === 'starting') { S.session.cancel = true; S.session.note = note || ''; setStatus('開始を取り消しています…', true); return; }
   if (S.phase !== 'recording') return;
   S.phase = 'stopping';
   const sess = S.session;
@@ -198,14 +201,30 @@ async function stopRec(note) {
     setStatus('待機中', false);
     holdScreen(false);
     showNextCode();
+    afterIdle();
   }
 }
 
+// 録音が終わった後にだけ行うこと(更新による再読み込みなど)
+let reloadAfterRec = false;
+function afterIdle() {
+  if (reloadAfterRec && S.phase === 'idle') location.reload();
+}
+
+// 印は打つたびにデータベースにも書く(落ちても復元で残る)。書き込みは少しまとめる
+let markSaveTimer = 0;
 function addMark() {
   if (S.phase !== 'recording') return;
-  S.session.marks.push(recorder.elapsed());
+  const sess = S.session;
+  sess.marks.push(recorder.elapsed());
   renderMarks();
   if (navigator.vibrate) navigator.vibrate(15);
+  clearTimeout(markSaveTimer);
+  markSaveTimer = setTimeout(() => {
+    if (S.session !== sess || S.phase !== 'recording') return;
+    sess.take.markers = sess.marks.map((x) => Math.round(x * sess.take.sampleRate));
+    putTake(sess.take).catch(() => {});
+  }, 400);
 }
 function renderMarks() {
   const strip = $('rec-strip');
@@ -236,15 +255,15 @@ recKey.addEventListener('pointerdown', (e) => {
 const cancelPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = 0; } };
 recKey.addEventListener('pointerup', cancelPress);
 recKey.addEventListener('pointercancel', () => { cancelPress(); skipClick = true; });
-recKey.addEventListener('click', () => {
-  if (skipClick) { skipClick = false; return; }
+recKey.addEventListener('click', (e) => {
+  if (skipClick && e.detail !== 0) { skipClick = false; return; }
+  skipClick = false;
   if (S.phase === 'idle') setArmed(!S.armed);
 });
 recKey.addEventListener('contextmenu', (e) => e.preventDefault());
 
 $('key-play').onclick = async () => {
-  primeCtx();
-  if (S.armed) return startRec();
+  if (S.armed) { primeCtx(); return startRec(); }
   if (S.phase !== 'idle') return;
   if (player.playing()) { stopPlay(); setStatus('待機中', false); return; }
   const last = (await listTakes()).find((t) => t.status === 'done');
@@ -367,7 +386,10 @@ async function playTake(take, onEnd) {
     return false;
   }
 }
-function stopPlay() { playToken++; player.stop(); }
+function stopPlay() {
+  playToken++; player.stop();
+  if (S.phase === 'idle' && $('rec-status').textContent.startsWith('再生中')) setStatus(S.armed ? 'PLAY を押すと録音開始' : '待機中', false);
+}
 
 async function openDetail(id) {
   const take = await getTake(id);
@@ -384,15 +406,15 @@ async function openDetail(id) {
   if (!$('detail').open) $('detail').showModal();
 }
 $('d-play').onclick = async () => {
-  primeCtx();
   const t = S.detail;
   if (!t) return;
+  if (S.phase !== 'idle') { toast('録音中は試聴できません(音が録り込まれるため)'); return; }
   if (player.playing()) { stopPlay(); $('d-play').textContent = '試聴'; return; }
   $('d-play').textContent = '止める';
   const ok = await playTake(t, () => { $('d-play').textContent = '試聴'; $('d-prog').style.width = '100%'; });
   if (!ok && S.detail === t) $('d-play').textContent = '試聴';
 };
-$('d-memo').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+$('d-memo').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.target.blur(); } });
 let memoTimer = 0;
 $('d-memo').addEventListener('input', () => { clearTimeout(memoTimer); memoTimer = setTimeout(saveMemo, 500); });
 async function saveMemo() {
@@ -452,21 +474,47 @@ async function housekeeping() {
     work.then((ok) => { if (ok) { toast('途中で止まった録音を復元しました ' + t.code, 4000); renderShelf(); } })
       .catch((e) => toast('録音 ' + t.code + ' を復元できません: ' + errText(e), 5000));
   }
-  // 迷子ファイル(情報のない録音データ)を掃除。1件ずつ。開いているファイルは消えないので録音中は安全
+  // 迷子ファイル(情報のない録音データ)。中身があれば消さずに復元し、空のものだけ消す。
+  // 消す前に情報を確かめ直し、録音の鍵が空いているときだけ触る
   const known = new Set(takes.map((t) => t.id + '.f32'));
   for (const name of await listTakeFiles()) {
-    if (known.has(name)) continue;
-    try { await deleteTakeFile(name.replace(/\.f32$/, '')); } catch (e) { /* 次回また試す */ }
+    if (known.has(name) || !name.endsWith('.f32')) continue;
+    const id = name.slice(0, -4);
+    const handle = async (lock) => {
+      if (navigator.locks && !lock) return; // 鍵が使用中 = 録音中
+      if (await getTake(id)) return;
+      const file = await getTakeFile(id);
+      if (!file) return;
+      if (file.size === 0) { await deleteTakeFile(id); return; }
+      const t = {
+        id, code: nextCode((await listTakes()).map((x) => x.code), new Date(file.lastModified || Date.now())),
+        createdAt: file.lastModified || Date.now(), mode: 'mat', sampleRate: 48000, channels: 1,
+        frames: Math.floor(file.size / 4), markers: [], memo: '復元(形式は推定)', status: 'done', degrade: 0, worked: false, recovered: true
+      };
+      await putPeaks(id, await peaksFromFile(file, 1, 48000).catch(() => []));
+      await putTake(t);
+      toast('情報の失われた録音を復元しました ' + t.code, 4000);
+    };
+    try {
+      if (navigator.locks) await navigator.locks.request('rec-' + id, { ifAvailable: true }, handle);
+      else await handle(true);
+    } catch (e) { /* 次回また試す */ }
   }
 }
 
 // ---------- 更新の知らせ(録音中は入れ替えない) ----------
+let updating = false;
 function watchUpdates(reg) {
   const offer = (w) => {
     const btn = $('update');
     btn.hidden = false;
-    btn.onclick = () => {
+    btn.onclick = async () => {
       if (S.phase !== 'idle') { toast('録音が終わってから更新してください'); return; }
+      if (navigator.locks && navigator.locks.query) {
+        const q = await navigator.locks.query();
+        if ((q.held || []).some((l) => l.name.startsWith('rec-'))) { toast('別の画面で録音中です。終わってから更新してください'); return; }
+      }
+      updating = true;
       w.postMessage('skip');
     };
     toast('新しい版があります。棚の下の「更新」を押してください', 4000);
@@ -479,8 +527,11 @@ function watchUpdates(reg) {
   });
   // 初回のインストール時は再読み込みしない。入れ替えのときだけ読み直す
   const hadController = !!navigator.serviceWorker.controller;
-  let reloaded = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController && !updating) return;
+    if (S.phase === 'idle') location.reload();
+    else reloadAfterRec = true; // 録音中の画面は、録音が終わってから読み直す
+  });
 }
 
 // ---------- 起動 ----------

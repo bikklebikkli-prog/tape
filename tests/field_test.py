@@ -60,7 +60,13 @@ with sync_playwright() as p:
     page.wait_for_function("window.__field.S.phase === 'recording'", timeout=8000)
     check('録音中はモード切替できない', page.is_disabled('#mode-phone'))
     time.sleep(1.0); page.click('#key-mark')
-    time.sleep(1.0); page.click('#key-mark')
+    time.sleep(0.7)
+    live = page.evaluate("window.__field.getTake(window.__field.S.session.take.id)")
+    check('印は録音中にも保存される', len(live['markers']) == 1 and live['status'] == 'recording', live['markers'])
+    page.click('.tab[data-go=shelf]')
+    page.wait_for_timeout(200)
+    page.click('.tab[data-go=rec]')
+    time.sleep(0.3); page.click('#key-mark')
     time.sleep(0.6)
     check('印が2本表示', page.locator('#rec-strip .mk').count() == 2)
     check('時間が進む', page.text_content('#rec-time') in ('00:02', '00:03'), page.text_content('#rec-time'))
@@ -126,6 +132,31 @@ with sync_playwright() as p:
     t = page.evaluate(TAKES); f = page.evaluate(FILES)
     check('消すと1本に', len(t) == 1 and len(f) == 1, (len(t), f))
 
+    # 開始中に STOP を押すと、断片を残さずに取り消す
+    page.click('.tab[data-go=rec]')
+    n_before = len(page.evaluate(TAKES))
+    page.click('#key-rec')
+    page.evaluate("document.getElementById('key-play').click(); document.getElementById('key-stop').click();")
+    page.wait_for_function("window.__field.S.phase === 'idle'", timeout=8000)
+    time.sleep(0.3)
+    check('開始中の取り消しでカセットを作らない', len(page.evaluate(TAKES)) == n_before and '取り消し' in page.text_content('#toast'), page.text_content('#toast'))
+    check('取り消し後にファイルも残らない', len(page.evaluate(FILES)) == n_before)
+
+    # 録音中は棚から試聴できない
+    page.click('#key-rec'); page.click('#key-play')
+    page.wait_for_function("window.__field.S.phase === 'recording'", timeout=8000)
+    page.click('.tab[data-go=shelf]'); page.wait_for_selector('.tapebtn')
+    page.locator('.tapebtn').first.click(); page.wait_for_selector('#detail[open]')
+    page.click('#d-play'); time.sleep(0.3)
+    check('録音中は試聴しない', not page.evaluate('window.__field.player.playing()') and '録音中は試聴できません' in page.text_content('#toast'))
+    page.click('#detail .icon-btn'); page.click('.tab[data-go=rec]')
+    page.click('#key-stop')
+    page.wait_for_function("window.__field.S.phase === 'idle'", timeout=8000)
+    page.click('.tab[data-go=shelf]'); page.wait_for_selector('.tapebtn')
+    page.locator('.tapebtn').first.click(); page.wait_for_selector('#detail[open]')
+    page.click('#d-del'); page.wait_for_function('!document.getElementById("detail").open', timeout=5000)
+    page.click('.tab[data-go=rec]')
+
     # 録音中に画面を離れると止めて保存
     page.click('.tab[data-go=rec]')
     page.click('#key-rec'); page.click('#key-play')
@@ -140,6 +171,7 @@ with sync_playwright() as p:
     # 録音中に落ちた場合の復元(録音中に再読み込み)
     page.click('#key-rec'); page.click('#key-play')
     page.wait_for_function("window.__field.S.phase === 'recording'", timeout=8000)
+    time.sleep(0.5); page.click('#key-mark')
     time.sleep(3.5)  # 保存係は3秒ごとに書き出しを確定する
     page.reload()
     page.wait_for_function('window.__field', timeout=10000)
@@ -147,14 +179,17 @@ with sync_playwright() as p:
         t = page.evaluate(TAKES)
         if all(x['status'] == 'done' for x in t): break
         time.sleep(0.25)
-    check('落ちた録音を復元', len(t) == 3 and t[0].get('recovered') and t[0]['frames'] > 48000, [(x['code'], x.get('recovered'), x['frames']) for x in t])
+    check('落ちた録音を復元', len(t) == 3 and len(t[0]['markers']) == 1 and t[0].get('recovered') and t[0]['frames'] > 48000, [(x['code'], x.get('recovered'), x['frames']) for x in t])
 
-    # 迷子ファイルの掃除
+    # 迷子ファイル: 空なら消す、中身があれば復元する
     page.evaluate('''async () => { const r = await navigator.storage.getDirectory(); const d = await r.getDirectoryHandle('takes');
-      const h = await d.getFileHandle('stray.f32', {create:true}); const w = await h.createWritable(); await w.write(new Uint8Array(16)); await w.close(); }''')
-    page.reload(); page.wait_for_function('window.__field'); time.sleep(1.0)
+      await d.getFileHandle('empty.f32', {create:true});
+      const h = await d.getFileHandle('stray.f32', {create:true}); const w = await h.createWritable(); await w.write(new Float32Array(48000)); await w.close(); }''')
+    page.reload(); page.wait_for_function('window.__field'); time.sleep(1.5)
     f = page.evaluate(FILES)
-    check('迷子ファイルを掃除', 'stray.f32' not in f and len(f) == 3, f)
+    stray = page.evaluate("window.__field.getTake('stray')")
+    check('空の迷子ファイルは消す', 'empty.f32' not in f, f)
+    check('中身のある迷子ファイルは復元', 'stray.f32' in f and stray and stray['status'] == 'done' and stray['frames'] == 48000, stray)
 
     # オフラインで開ける
     page.wait_for_function('navigator.serviceWorker.controller !== null', timeout=10000)

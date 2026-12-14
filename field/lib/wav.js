@@ -2,7 +2,7 @@
 export function wavHeader(view, { sampleRate, channels, bits, frames }) {
   const float = bits === 32;
   const bytesPer = bits / 8;
-  const dataSize = frames * channels * bytesPer;
+  const dataSize = Math.min(frames * channels * bytesPer, 0xFFFFFFFF - 44);
   const pad = dataSize % 2;
   const str = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
   str(0, 'RIFF'); view.setUint32(4, 36 + dataSize + pad, true); str(8, 'WAVE');

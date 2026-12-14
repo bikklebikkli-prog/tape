@@ -4,16 +4,24 @@ import { wavHeader } from './wav.js';
 let ctx = null;
 let ready = null;
 let idleTimer = 0;
+let busy = false; // 録音中は止めない
 
-// 画面に触れた瞬間に呼ぶ(ブラウザの自動再生の制限を外すため)
+// 決まった時間で終わらない待ちを、時間切れで打ち切る
+export function withTimeout(promise, ms, message) {
+  let t = 0;
+  return Promise.race([promise, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(message)), ms); })])
+    .finally(() => clearTimeout(t));
+}
+
+// 画面に触れた瞬間に呼ぶ(ブラウザの自動再生の制限を外すため)。使われなければ3秒後に止まる
 export function primeCtx() {
-  clearTimeout(idleTimer);
   if (!ctx) ctx = new AudioContext({ latencyHint: 'playback' });
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  idleCtx();
 }
 export async function getCtx() {
   primeCtx();
-  if (ctx.state !== 'running') await ctx.resume();
+  if (ctx.state !== 'running') await withTimeout(ctx.resume(), 8000, '音声の準備ができません(もう一度押してください)');
   if (!ready) ready = ctx.audioWorklet.addModule(new URL('./rec-worklet.js', import.meta.url)).catch((e) => { ready = null; throw e; });
   await ready;
   return ctx;
@@ -21,7 +29,7 @@ export async function getCtx() {
 // 使い終わったら少し待って音声の出力を止める(電池のため)
 export function idleCtx() {
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => { if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {}); }, 3000);
+  idleTimer = setTimeout(() => { if (ctx && !busy && ctx.state === 'running') ctx.suspend().catch(() => {}); }, 3000);
 }
 
 export const MODES = {
@@ -39,6 +47,7 @@ export class Recorder {
   async start({ id, mode }, hooks = {}) {
     if (this.active) throw new Error('すでに録音中です');
     this.active = true;
+    busy = true;
     this.hooks = hooks;
     try {
       let stream;
@@ -54,7 +63,7 @@ export class Recorder {
       track.onended = () => { if (this.hooks.onEnded) this.hooks.onEnded(); };
       track.onmute = () => { if (this.hooks.onMute) this.hooks.onMute(true); };
       track.onunmute = () => { if (this.hooks.onMute) this.hooks.onMute(false); };
-      const c = await getCtx();
+      const c = await withTimeout(getCtx(), 10000, '音声の準備ができません(もう一度押してください)');
       this.channels = Math.min(2, st.channelCount || 1);
       this.sampleRate = c.sampleRate;
       this.src = c.createMediaStreamSource(stream);
@@ -62,6 +71,7 @@ export class Recorder {
       this.worker = new Worker(new URL('./rec-worker.js', import.meta.url));
       const ch = new MessageChannel();
       const opened = new Promise((res, rej) => {
+        this.worker.onerror = (e) => { e.preventDefault(); rej(new Error('保存係を起動できません')); };
         this.worker.onmessage = (e) => {
           const d = e.data;
           if (d.type === 'opened') res();
@@ -74,7 +84,7 @@ export class Recorder {
         };
       });
       this.worker.postMessage({ cmd: 'open', id, channels: this.channels, sampleRate: this.sampleRate, port: ch.port2 }, [ch.port2]);
-      await opened;
+      await withTimeout(opened, 10000, '保存係が応答しません');
       this.node.port.postMessage({ type: 'port', port: ch.port1 }, [ch.port1]);
       this.node.port.onmessage = (e) => { if (e.data.type === 'level' && this.onLevel) this.onLevel(e.data); };
       this.src.connect(this.node);
@@ -113,6 +123,7 @@ export class Recorder {
     if (this.worker) this.worker.terminate();
     this.src = this.node = this.stream = this.worker = this.closedRes = null;
     this.active = false;
+    busy = false;
     idleCtx();
   }
 }
@@ -128,12 +139,15 @@ export class Player {
   }
   async playFile(file, { sampleRate, channels }) {
     this.stop();
-    const frames = Math.floor(file.size / 4 / channels);
+    // WAV は 4GB までなので、それを超える分は試聴しない(48kHz モノで約6時間)
+    const maxFrames = Math.floor((0xFFFFFFFF - 44) / (4 * channels));
+    const frames = Math.min(maxFrames, Math.floor(file.size / 4 / channels));
     const head = new ArrayBuffer(44);
     wavHeader(new DataView(head), { sampleRate, channels, bits: 32, frames });
     this.url = URL.createObjectURL(new Blob([head, file.slice(0, frames * 4 * channels)], { type: 'audio/wav' }));
     this.el.src = this.url;
-    await this.el.play();
+    try { await this.el.play(); } catch (e) { this.release(); throw e; }
+    return frames;
   }
   position() { return this.url ? this.el.currentTime : 0; }
   playing() { return !!this.url && !this.el.paused; }
