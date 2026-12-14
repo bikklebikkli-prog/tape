@@ -21,15 +21,7 @@ class FieldRecorder extends AudioWorkletProcessor {
     }
     this.n = 0;
   }
-  process(inputs) {
-    if (this.stopping) {
-      this.flush();
-      if (this.out) this.out.postMessage({ type: 'end' });
-      this.port.postMessage({ type: 'done' });
-      return false;
-    }
-    const input = inputs[0];
-    if (!this.out || !input || input.length === 0 || !input[0]) return true;
+  take(input) {
     if (!this.buf || this.buf.length !== input.length) {
       this.flush();
       this.buf = input.map(() => new Float32Array(this.size));
@@ -37,10 +29,21 @@ class FieldRecorder extends AudioWorkletProcessor {
     const len = input[0].length;
     for (let c = 0; c < input.length; c++) this.buf[c].set(input[c], this.n);
     this.n += len;
-    // 音量(メーター用)
     const x0 = input[0];
     for (let i = 0; i < len; i++) { const a = x0[i] < 0 ? -x0[i] : x0[i]; this.lvSum += a * a; if (a > this.lvPeak) this.lvPeak = a; }
     this.lvN += len;
+  }
+  process(inputs) {
+    const input = inputs[0];
+    const has = this.out && input && input.length > 0 && input[0];
+    if (has) this.take(input);
+    if (this.stopping) {
+      this.flush(); // 最後の一片まで送ってから終える
+      if (this.out) this.out.postMessage({ type: 'end' });
+      this.port.postMessage({ type: 'done' });
+      return false;
+    }
+    if (!has) return true;
     if (this.lvN >= 2048) {
       this.port.postMessage({ type: 'level', rms: Math.sqrt(this.lvSum / this.lvN), peak: this.lvPeak });
       this.lvSum = 0; this.lvPeak = 0; this.lvN = 0;

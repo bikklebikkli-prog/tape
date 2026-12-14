@@ -57,7 +57,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .key svg { width: 15px; height: 15px; }
 .key .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); }
 .key .sq { width: 12px; height: 12px; background: var(--text); }
-.key.rec { color: var(--accent); }
+.key.rec { color: var(--accent); touch-action: none; -webkit-touch-callout: none; }
 .key.rec.armed, .key.rec.live { border-color: var(--accent); background: #3A2114; }
 .key.rec.live .dot { animation: blink 1s steps(2) infinite; }
 .key.mark { color: var(--grease); }
@@ -75,7 +75,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tapebtn .memo { font-size: 13px; font-weight: 500; }
 .tapebtn .meta { font-size: 11px; color: var(--muted); }
 .empty { color: var(--muted); font-size: 13px; text-align: center; margin-top: 24px; }
-.ver { color: #6E6A62; font-size: 10px; text-align: center; margin-top: auto; }
+.foot { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 16px; }
+.foot p { margin: 0; }
+.small-btn { min-height: 44px; padding: 0 16px; color: var(--accent); }
+.ver { color: #6E6A62; font-size: 10px; }
 
 .card { background: var(--card); border-radius: 12px; padding: 14px; }
 .card.soon p { color: var(--muted); font-size: 13px; margin: 6px 0 0; }

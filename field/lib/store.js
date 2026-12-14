@@ -1,29 +1,43 @@
-// 録音データ(32bit float、チャンネル交互)を OPFS の takes/ に保存する
+// 録音データ(32bit float、チャンネル交互)を OPFS の takes/ に保存する。
+// 長い録音でもメモリを使いすぎないよう、全体を一度に読まない
 async function dir() {
   const root = await navigator.storage.getDirectory();
   return root.getDirectoryHandle('takes', { create: true });
 }
 
-export async function takeFileSize(id) {
+// ディスク上のデータを指す File(中身はまだ読まない)。無ければ null
+export async function getTakeFile(id) {
   try {
-    const fh = await (await dir()).getFileHandle(id + '.f32');
-    return (await fh.getFile()).size;
+    return await (await (await dir()).getFileHandle(id + '.f32')).getFile();
   } catch (e) {
-    if (e.name === 'NotFoundError') return -1;
+    if (e.name === 'NotFoundError') return null;
     throw e;
   }
 }
 
-// チャンネルごとの Float32Array に戻す
-export async function readTake(id, channels) {
-  const fh = await (await dir()).getFileHandle(id + '.f32');
-  const buf = await (await fh.getFile()).arrayBuffer();
-  const all = new Float32Array(buf, 0, Math.floor(buf.byteLength / 4));
-  const frames = Math.floor(all.length / channels);
-  if (channels === 1) return [all.subarray(0, frames)];
-  const planes = Array.from({ length: channels }, () => new Float32Array(frames));
-  for (let i = 0, p = 0; i < frames; i++) for (let c = 0; c < channels; c++) planes[c][i] = all[p++];
-  return planes;
+export async function takeFileSize(id) {
+  const f = await getTakeFile(id);
+  return f ? f.size : -1;
+}
+
+// 波形の概略(0.1秒ごとの最大値 0〜255)を、8MB ずつ読みながら作る
+export async function peaksFromFile(file, channels, sampleRate) {
+  const frameBytes = 4 * channels;
+  const step = Math.max(1, Math.round(sampleRate / 10));
+  const chunkFrames = Math.floor((8 * 1024 * 1024) / frameBytes / step) * step;
+  const total = Math.floor(file.size / frameBytes);
+  const out = [];
+  for (let f0 = 0; f0 < total; f0 += chunkFrames) {
+    const f1 = Math.min(total, f0 + chunkFrames);
+    const a = new Float32Array(await file.slice(f0 * frameBytes, f1 * frameBytes).arrayBuffer());
+    for (let i = 0; i < a.length; i += step * channels) {
+      let m = 0;
+      const end = Math.min(a.length, i + step * channels);
+      for (let k = i; k < end; k++) { const x = a[k] < 0 ? -a[k] : a[k]; if (x > m) m = x; }
+      out.push(Math.min(255, Math.round(m * 255)));
+    }
+  }
+  return out;
 }
 
 export async function deleteTakeFile(id) {

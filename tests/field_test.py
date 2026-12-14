@@ -31,17 +31,33 @@ with sync_playwright() as p:
     page.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
     page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
     page.on('dialog', lambda d: d.accept())
+    page.goto(f'http://127.0.0.1:{PORT}/tests/blank.html')
+    page.evaluate('''() => new Promise((res, rej) => { const r = indexedDB.open('tape-field', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('takes', { keyPath: 'id' });
+      r.onsuccess = () => { const t = r.result.transaction('takes', 'readwrite');
+        t.objectStore('takes').put({ id: 'old1', code: 'FR_20261201_001', createdAt: 1, mode: 'mat', sampleRate: 48000, channels: 1, frames: 48000, markers: [], memo: '旧', peaks: [1, 2, 3], status: 'done', degrade: 0, worked: false });
+        t.oncomplete = () => { r.result.close(); res(); }; t.onerror = () => rej(t.error); }; })''')
     page.goto(URL)
     page.wait_for_function("document.getElementById('rec-code').textContent.startsWith('FR_2')", timeout=10000)
+    old = page.evaluate("window.__field.getTake('old1')")
+    oldpk = page.evaluate("window.__field.getPeaks('old1').then(a => Array.from(a))")
+    check('v1 のデータを v2 に移し替え', old and 'peaks' not in old and oldpk == [1, 2, 3], (old, oldpk))
+    page.evaluate("indexedDB.open('tape-field', 2)")  # 開いたまま
+    # 移し替え確認用の古い素材は、ファイルが無いので片付ける
+    page.evaluate('''() => new Promise((res) => { const r = indexedDB.open('tape-field', 2); r.onsuccess = () => {
+      const t = r.result.transaction(['takes', 'peaks'], 'readwrite'); t.objectStore('takes').delete('old1'); t.objectStore('peaks').delete('old1'); t.oncomplete = res; }; })''')
     code0 = page.text_content('#rec-code')
     check('次の名前が表示される', code0.endswith('_001'), code0)
+    page.wait_for_function('navigator.serviceWorker.controller !== null', timeout=10000)
+    time.sleep(1)
+    check('初回インストールで再読み込みしない', page.evaluate('window.__field.VERSION') and page.text_content('#rec-code').endswith('_001'))
     check('版が表示される', page.text_content('#ver').startswith('field-'))
 
     # 1本目: REC → PLAY で録音、印を2つ、STOP
     page.click('#key-rec')
     check('REC で待機', 'armed' in page.get_attribute('#key-rec', 'class'))
     page.click('#key-play')
-    page.wait_for_function('window.__field.state.recording', timeout=8000)
+    page.wait_for_function("window.__field.S.phase === 'recording'", timeout=8000)
     check('録音中はモード切替できない', page.is_disabled('#mode-phone'))
     time.sleep(1.0); page.click('#key-mark')
     time.sleep(1.0); page.click('#key-mark')
@@ -49,15 +65,16 @@ with sync_playwright() as p:
     check('印が2本表示', page.locator('#rec-strip .mk').count() == 2)
     check('時間が進む', page.text_content('#rec-time') in ('00:02', '00:03'), page.text_content('#rec-time'))
     page.click('#key-stop')
-    page.wait_for_function('!window.__field.state.recording && !window.__field.state.take', timeout=8000)
+    page.wait_for_function("window.__field.S.phase === 'idle'", timeout=8000)
     t = page.evaluate(TAKES)
     check('1本保存', len(t) == 1 and t[0]['status'] == 'done', [(x['code'], x['status']) for x in t])
     t0 = t[0]
     sec = t0['frames'] / t0['sampleRate']
     check('長さ約2.6秒', 2.2 < sec < 3.2, sec)
-    check('48kHz', t0['sampleRate'] == 48000, t0['sampleRate'])
+    check('端末本来のサンプリング周波数で記録', t0['sampleRate'] in (44100, 48000), t0['sampleRate'])
     check('印2つ・時間順', len(t0['markers']) == 2 and 0 < t0['markers'][0] < t0['markers'][1] < t0['frames'], t0['markers'])
-    check('波形の概略(0.1秒ごと)', abs(len(t0['peaks']) - sec * 10) <= 2 and max(t0['peaks']) > 0, len(t0['peaks']))
+    pk = page.evaluate("window.__field.getPeaks('" + t0['id'] + "').then(a => Array.from(a))")
+    check('波形の概略(0.1秒ごと・別保存)', abs(len(pk) - sec * 10) <= 2 and max(pk) > 0 and 'peaks' not in t0, len(pk))
     f = page.evaluate(FILES)
     check('ファイルサイズ = フレーム×4×ch', f.get(t0['id'] + '.f32') == t0['frames'] * 4 * t0['channels'], (f, t0['frames']))
     check('次の名前が _002', page.text_content('#rec-code').endswith('_002'))
@@ -66,16 +83,19 @@ with sync_playwright() as p:
     page.click('#mode-phone')
     box = page.locator('#key-rec').bounding_box()
     page.mouse.move(box['x'] + 10, box['y'] + 10); page.mouse.down(); time.sleep(0.8); page.mouse.up()
-    page.wait_for_function('window.__field.state.recording', timeout=8000)
+    page.wait_for_function("window.__field.S.phase === 'recording'", timeout=8000)
     time.sleep(1.2)
     page.click('#key-stop')
-    page.wait_for_function('!window.__field.state.take', timeout=8000)
+    page.wait_for_function("window.__field.S.phase === 'idle'", timeout=8000)
     t = page.evaluate(TAKES)
     check('2本目は端末の色で _002', len(t) == 2 and t[0]['mode'] == 'phone' and t[0]['code'].endswith('_002'), [(x['code'], x['mode']) for x in t])
 
     # PLAY 単独で最新を再生
-    page.click('#key-play'); time.sleep(0.3)
+    page.click('#key-play'); time.sleep(0.5)
     check('PLAY で最新を再生', page.evaluate('window.__field.player.playing()'))
+    dur = page.evaluate('window.__field.player.el.duration')
+    t = page.evaluate(TAKES)
+    check('32bit float WAV をディスクから直接再生(長さが一致)', abs(dur - t[0]['frames'] / t[0]['sampleRate']) < 0.05, (dur, t[0]['frames'] / t[0]['sampleRate']))
     page.click('#key-stop')
     check('STOP で止まる', not page.evaluate('window.__field.player.playing()'))
 
@@ -109,17 +129,17 @@ with sync_playwright() as p:
     # 録音中に画面を離れると止めて保存
     page.click('.tab[data-go=rec]')
     page.click('#key-rec'); page.click('#key-play')
-    page.wait_for_function('window.__field.state.recording', timeout=8000)
+    page.wait_for_function("window.__field.S.phase === 'recording'", timeout=8000)
     time.sleep(1.0)
     page.evaluate("Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true}); document.dispatchEvent(new Event('visibilitychange'))")
-    page.wait_for_function('!window.__field.state.take', timeout=8000)
+    page.wait_for_function("window.__field.S.phase === 'idle'", timeout=8000)
     page.evaluate("Object.defineProperty(document, 'visibilityState', {value: 'visible', configurable: true})")
     t = page.evaluate(TAKES)
     check('画面を離れたら保存', len(t) == 2 and t[0]['status'] == 'done' and t[0]['frames'] > 0)
 
     # 録音中に落ちた場合の復元(録音中に再読み込み)
     page.click('#key-rec'); page.click('#key-play')
-    page.wait_for_function('window.__field.state.recording', timeout=8000)
+    page.wait_for_function("window.__field.S.phase === 'recording'", timeout=8000)
     time.sleep(3.5)  # 保存係は3秒ごとに書き出しを確定する
     page.reload()
     page.wait_for_function('window.__field', timeout=10000)

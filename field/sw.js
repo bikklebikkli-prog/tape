@@ -1,5 +1,6 @@
-// FIELD のオフライン用。版を上げるときは CACHE と main.js の VERSION を一緒に変える
-const CACHE = 'field-0.1.0';
+// FIELD のオフライン用。版ごとに1つのキャッシュを持ち、画面も JS も同じ版をそろえて出す。
+// 入れ替えは画面側の「更新」ボタン(録音中は不可)で行う。CACHE は main.js の VERSION と同じ値にする(テストで確認)
+const CACHE = 'field-0.2.0';
 const FILES = [
   './', 'index.html', 'style.css', 'main.js', 'manifest.webmanifest',
   'lib/audio.js', 'lib/db.js', 'lib/store.js', 'lib/names.js', 'lib/wav.js',
@@ -8,10 +9,9 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE)
-    .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))
-    .then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
 });
+self.addEventListener('message', (e) => { if (e.data === 'skip') self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
     .then((keys) => Promise.all(keys.filter((k) => k.startsWith('field-') && k !== CACHE).map((k) => caches.delete(k))))
@@ -20,9 +20,9 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  if (req.mode === 'navigate') {
-    e.respondWith(fetch(req, { cache: 'no-cache' }).catch(() => caches.match('index.html')));
-    return;
-  }
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req)));
+  // 自分の版のキャッシュだけを見る(電波が弱くてもすぐ開ける)。無ければネットへ
+  e.respondWith(caches.open(CACHE).then(async (c) => {
+    const hit = await c.match(req.mode === 'navigate' ? 'index.html' : req, { ignoreSearch: true });
+    return hit || fetch(req);
+  }));
 });

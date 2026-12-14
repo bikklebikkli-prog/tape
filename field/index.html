@@ -37,8 +37,8 @@
     </div>
 
     <div class="modes">
-      <button class="mode on" id="mode-mat" data-mode="mat"><span class="mini-tape white"></span><span><b>素材</b><small>ノーマルテープ</small></span></button>
-      <button class="mode" id="mode-phone" data-mode="phone"><span class="mini-tape blue"></span><span><b>端末の色</b><small>留守電テープ</small></span></button>
+      <button class="mode on" id="mode-mat" data-mode="mat" aria-pressed="true"><span class="mini-tape white"></span><span><b>素材</b><small>ノーマルテープ</small></span></button>
+      <button class="mode" id="mode-phone" data-mode="phone" aria-pressed="false"><span class="mini-tape blue"></span><span><b>端末の色</b><small>留守電テープ</small></span></button>
     </div>
 
     <div class="vu-row">
@@ -48,14 +48,14 @@
       </div>
       <div class="vu-info">
         <div class="mono big" id="rec-time">00:00</div>
-        <div class="status" id="rec-status">待機中</div>
+        <div class="status" id="rec-status" aria-live="polite">待機中</div>
       </div>
     </div>
 
-    <div class="strip" id="rec-strip"><span class="strip-note" id="rec-marks">グリースペンシルの印 0</span></div>
+    <div class="strip" id="rec-strip"><span class="strip-note" id="rec-marks" aria-live="polite">グリースペンシルの印 0</span></div>
 
     <div class="keys">
-      <button class="key rec" id="key-rec" aria-label="REC"><span class="dot"></span>REC</button>
+      <button class="key rec" id="key-rec" aria-label="REC(タップで待機、長押しで録音)" aria-pressed="false"><span class="dot"></span>REC</button>
       <button class="key" id="key-play" aria-label="PLAY"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8z" fill="currentColor"/></svg>PLAY</button>
       <button class="key" id="key-stop" aria-label="STOP"><span class="sq"></span>STOP</button>
       <button class="key mark" id="key-mark" aria-label="印をつける"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>MARK</button>
@@ -70,13 +70,13 @@
       <p class="sub">劣化を強くかけた素材ほど、ラベルが黄ばんでいく</p>
     </header>
     <div class="chips" id="shelf-filter">
-      <button class="fchip on" data-f="all">すべて</button>
-      <button class="fchip" data-f="fresh">録りたて</button>
-      <button class="fchip" data-f="worked">加工済み</button>
+      <button class="fchip on" data-f="all" aria-pressed="true">すべて</button>
+      <button class="fchip" data-f="fresh" aria-pressed="false">録りたて</button>
+      <button class="fchip" data-f="worked" aria-pressed="false">加工済み</button>
     </div>
     <div class="shelf" id="shelf"></div>
     <p class="empty" id="shelf-empty" hidden>まだカセットがありません。「録る」で録音してください。</p>
-    <p class="ver mono" id="ver"></p>
+    <div class="foot"><button class="btn small-btn" id="update" hidden>更新して再起動</button><p class="muted small" id="persist"></p><p class="ver mono" id="ver"></p></div>
   </section>
 
   <!-- 渡す -->
@@ -89,7 +89,7 @@
   </section>
 
   <nav class="tabs">
-    <button class="tab on" data-go="rec"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>録る</button>
+    <button class="tab on" data-go="rec" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>録る</button>
     <button class="tab" data-go="shelf"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="15" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>いじる</button>
     <button class="tab" data-go="dub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>渡す</button>
   </nav>

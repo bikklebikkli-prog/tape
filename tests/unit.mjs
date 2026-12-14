@@ -36,5 +36,21 @@ check('別の日は数えない', nextCode(['FR_20261213_009'], day) === 'FR_202
 check('短い名前', shortCode('FR_20261214_003') === 'FR_1214_003');
 check('時間表示', fmtTime(65.9) === '01:05' && fmtLen(59.6) === '1:00' && fmtLen(38.2) === '0:38');
 
+// Service Worker のキャッシュ名と版、保存するファイルの一覧がそろっているか
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+{
+  const sw = readFileSync(new URL('../field/sw.js', import.meta.url), 'utf8');
+  const main = readFileSync(new URL('../field/main.js', import.meta.url), 'utf8');
+  const cache = /const CACHE = '([^']+)'/.exec(sw)[1];
+  const ver = /export const VERSION = '([^']+)'/.exec(main)[1];
+  check('キャッシュ名 = 版', cache === ver, { cache, ver });
+  const listed = new Set(JSON.parse('[' + /const FILES = \[([\s\S]*?)\]/.exec(sw)[1].replace(/'/g, '"') + ']'));
+  const root = new URL('../field/', import.meta.url).pathname;
+  const walk = (d) => readdirSync(d).flatMap((n) => statSync(d + n).isDirectory() ? walk(d + n + '/') : [(d + n).slice(root.length)]);
+  const actual = walk(root).filter((f) => f !== 'sw.js');
+  const missing = actual.filter((f) => !listed.has(f));
+  check('オフライン用の一覧に漏れがない', missing.length === 0, missing);
+}
+
 console.log(fails ? `\n${fails} 件失敗` : '\n全て合格');
 process.exit(fails ? 1 : 0);

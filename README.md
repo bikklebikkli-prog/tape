@@ -3,6 +3,11 @@
 フィールドレコーディング素材アプリと、テープループ・スケッチアプリ(PWA)。
 
 - `probe/` … PWAで要件を満たせるかを実機で確かめる試験ページ
-- `tests/` … ヘッドレス Chrome での自動テスト(`python3 tests/probe_test.py probe`)
+- `field/` … FIELD 素材レコーダー(PWA)。https://bikklebikkli-prog.github.io/tape/field/
+- `tests/` … 自動テスト
+  - `node tests/unit.mjs`(WAV・名前・オフライン用一覧)
+  - `python3 tests/field_test.py .`(録音・棚・試聴・復元・移し替え。ヘッドレス Chrome + 仮想マイク)
+  - `python3 tests/long_test.py .`(10分の素材でメモリを使いすぎないか)
+  - `python3 tests/probe_test.py probe`(試験ページ)
 
 録音した音はスマホの中だけに保存され、外部には送信されません。
