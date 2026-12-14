@@ -1,0 +1,40 @@
+// 純粋な処理の単体テスト: node tests/unit.mjs
+import { encodeWav, decodeWav } from '../field/lib/wav.js';
+import { nextCode, shortCode, fmtTime, fmtLen } from '../field/lib/names.js';
+
+let fails = 0;
+function check(name, cond, info) {
+  console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || info === undefined ? '' : ' ' + JSON.stringify(info)));
+  if (!cond) fails++;
+}
+
+// WAV: 書いて読み戻すと元に戻る
+for (const bits of [16, 24, 32]) {
+  for (const ch of [1, 2]) {
+    const n = 1001; // 奇数長(16bitモノでデータ長が奇数にはならないが、24bitモノでは奇数になる)
+    const planes = Array.from({ length: ch }, (_, c) => Float32Array.from({ length: n }, (_, i) => Math.sin(i * 0.05 + c) * 0.8));
+    const buf = encodeWav(planes, 48000, bits);
+    const d = decodeWav(buf);
+    let err = 0;
+    for (let c = 0; c < ch; c++) for (let i = 0; i < n; i++) err = Math.max(err, Math.abs(d.planes[c][i] - planes[c][i]));
+    const tol = bits === 16 ? 1 / 16000 : bits === 24 ? 1 / 4000000 : 1e-7;
+    check(`WAV ${bits}bit ${ch}ch 往復`, d.sampleRate === 48000 && d.channels === ch && d.planes[0].length === n && err <= tol, { err });
+    check(`WAV ${bits}bit ${ch}ch 偶数長のRIFF`, buf.byteLength % 2 === 0);
+  }
+}
+// 範囲外の値はクリップされる
+{
+  const d = decodeWav(encodeWav([Float32Array.from([1.5, -1.5, 0])], 48000, 24));
+  check('24bit クリップ', Math.abs(d.planes[0][0] - 1) < 1e-6 && Math.abs(d.planes[0][1] + 1) < 1e-6);
+}
+
+// 名前
+const day = new Date(2026, 11, 14, 9);
+check('最初の番号', nextCode([], day) === 'FR_20261214_001');
+check('最大値+1(欠番があっても重ならない)', nextCode(['FR_20261214_001', 'FR_20261214_005', 'FR_20261213_009'], day) === 'FR_20261214_006');
+check('別の日は数えない', nextCode(['FR_20261213_009'], day) === 'FR_20261214_001');
+check('短い名前', shortCode('FR_20261214_003') === 'FR_1214_003');
+check('時間表示', fmtTime(65.9) === '01:05' && fmtLen(59.6) === '1:00' && fmtLen(38.2) === '0:38');
+
+console.log(fails ? `\n${fails} 件失敗` : '\n全て合格');
+process.exit(fails ? 1 : 0);
