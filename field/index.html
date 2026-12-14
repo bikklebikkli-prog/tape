@@ -131,6 +131,20 @@
       <button class="btn" id="e-delmark" disabled>印を消す</button>
     </div>
 
+    <div class="card stack chain" id="c-card">
+      <div class="card-head"><b>チェーン</b><button class="toggle on" id="c-fx" aria-pressed="true" aria-label="加工を通して聴く">加工 オン</button></div>
+      <div class="c-list" id="c-list"></div>
+      <p class="muted small" id="c-empty">モジュールを足すと、上から順にかかります。長押しで並べ替え。</p>
+      <div class="c-add" id="c-add">
+        <button class="addbtn" data-k="time" style="--kc:#4A90D9">+時間</button>
+        <button class="addbtn" data-k="media" style="--kc:#E8913A">+媒体</button>
+        <button class="addbtn" data-k="struct" style="--kc:#9B6BD6">+構成</button>
+      </div>
+      <div class="c-menu" id="c-menu" hidden></div>
+      <div class="progress thin" id="c-prog" hidden><div id="c-bar"></div></div>
+      <p class="muted small" id="c-status" aria-live="polite"></p>
+    </div>
+
     <div class="card stack">
       <div class="card-head"><b>切る角度</b><span class="muted small">斜めに切るほど、つなぎ目が柔らかい</span></div>
       <div class="angles" id="e-angles">

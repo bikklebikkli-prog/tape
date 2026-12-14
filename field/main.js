@@ -7,7 +7,7 @@ import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
 import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob } from './edit.js';
 import { initDub, openDub, dubState, resolveDest, fileName } from './dub.js';
 
-export const VERSION = 'field-0.4.0';
+export const VERSION = 'field-0.5.0';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();
@@ -378,6 +378,20 @@ async function playTake(take, onEnd, from = 0) {
     return false;
   }
 }
+// 素材以外のファイル(加工後の試聴)を鳴らす
+async function playFileWith(file, info, onEnd, from = 0) {
+  const my = ++playToken;
+  try {
+    player.onEnd = onEnd;
+    await player.playFile(file, info, from);
+    if (my !== playToken) { player.stop(); return false; }
+    kick();
+    return true;
+  } catch (e) {
+    if (my === playToken) toast('再生できません: ' + errText(e));
+    return false;
+  }
+}
 function stopPlay() {
   playToken++; player.stop();
   if (S.phase === 'idle' && $('rec-status').textContent.startsWith('再生中')) setStatus(S.armed ? 'PLAY を押すと録音開始' : '待機中', false);
@@ -481,7 +495,7 @@ function watchUpdates(reg) {
 
 // ---------- 起動 ----------
 window.addEventListener('field-db-old', () => toast('新しい版が開かれました。この画面を閉じて開き直してください', 8000));
-initEdit({ toast, errText, go, stopPlay, playTake, player, kick, showNextCode, isBusy: () => S.phase !== 'idle',
+initEdit({ toast, errText, go, stopPlay, playTake, playFile: playFileWith, player, kick, showNextCode, isBusy: () => S.phase !== 'idle',
   refreshShelf: () => { if (screen === 'shelf') renderShelf(); } });
 initDub({ toast, errText, isBusy: () => S.phase !== 'idle' });
 $('ver').textContent = VERSION;

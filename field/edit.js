@@ -5,12 +5,16 @@ import { deleteTakeFile, deleteFileNamed } from './lib/store.js';
 import { render, ANGLES } from './lib/render.js';
 import { nextCode, fmtLen } from './lib/names.js';
 import { getTakeFile } from './lib/store.js';
+import { initChainUI, setChain, draw as drawChain } from './chain-ui.js';
+import { activeChain, resolve, chainDegrade } from './lib/chain.js';
 
 const $ = (id) => document.getElementById(id);
 const E = {
   take: null, trim: [0, 0], sel: -1, cursor: 0, angle: 45, fadeIn: 0, fadeOut: 0, reverse: false, normalize: false,
   playEnd: 0, playing: false, loop: false, loopKind: '', view: [0, 0], pick: 0, peaks: null, fine: null, scale: 1
 };
+const CHAIN_MAX_IN = 180;  // 秒。チェーンをかけられる区間の長さ(メモリを守るため)
+const CHAIN_MAX_OUT = 600; // 秒。チェーンの出力の長さの上限
 const LOOP_MAX = 60; // 秒。これより長い区間のループは、つなぎ目に少し隙間が出る方式になる
 // 切り出しは画面とは別に1本ずつ。どのカセットを開いても、終わるまで作る・切る・消すは押せない
 let job = null; // { srcId, text }
@@ -23,6 +27,10 @@ const fmtSec = (s) => Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4,
 export function initEdit(deps) {
   D = deps;
   bind();
+  initChainUI({ onChange: chainChanged, takes: () => (E.takesList || []).filter((x) => !E.take || x.id !== E.take.id) });
+  $('c-fx').onclick = toggleFx;
+  // 前回の試聴ファイルを片付ける
+  navigator.storage.getDirectory().then((r) => r.removeEntry('preview', { recursive: true })).catch(() => {});
 }
 
 // ---------- 開く ----------
@@ -37,10 +45,14 @@ export async function openEdit(id) {
   E.angle = ed.angle || 45; E.fadeIn = ed.fadeIn || 0; E.fadeOut = ed.fadeOut || 0;
   E.reverse = !!ed.reverse; E.normalize = !!ed.normalize;
   E.sel = -1; E.cursor = E.trim[0]; E.view = [0, take.frames]; fineFile = null;
+  E.chain = Array.isArray(ed.chain) ? JSON.parse(JSON.stringify(ed.chain)) : [];
+  E.fx = true;
+  setChain(E.chain); invalidatePreview(); drawFx();
   $('e-memo').value = take.memo || '';
   $('e-meta').textContent = take.code + '・' + fmtLen(sec(take.frames)) + '・' + (take.mode === 'phone' ? '端末の色' : '素材') +
     (take.parent ? '・加工済み' : '') + (take.recovered ? '・復元' : '');
   E.peaks = await getPeaks(id);
+  E.takesList = (await listTakes()).filter((x) => x.status === 'done');
   D.go('edit');
   drawWave();
   showBusy();
@@ -110,7 +122,7 @@ function setView(v0, v1) {
 }
 function zoom(factor, center) {
   const [v0, v1] = E.view, span = (v1 - v0) * factor;
-  const c = center == null ? (E.playing ? D.player.position() * E.take.sampleRate : E.cursor) : center;
+  const c = center == null ? (srcPos() != null ? srcPos() : E.cursor) : center;
   setView(c - span / 2, c + span / 2);
 }
 
@@ -176,7 +188,7 @@ function saveEdit(now) {
   clearTimeout(saveTimer);
   const take = E.take;
   if (!take) return pending;
-  const edit = { trim: E.trim.slice(), angle: E.angle, fadeIn: E.fadeIn, fadeOut: E.fadeOut, reverse: E.reverse, normalize: E.normalize };
+  const edit = { trim: E.trim.slice(), angle: E.angle, fadeIn: E.fadeIn, fadeOut: E.fadeOut, reverse: E.reverse, normalize: E.normalize, chain: JSON.parse(JSON.stringify(E.chain || [])) };
   const markers = take.markers.slice(), memo = take.memo || '';
   const run = () => {
     pending = pending.then(() => updateTake(take.id, (cur) => { cur.edit = edit; cur.markers = markers; cur.memo = memo; }))
@@ -198,7 +210,9 @@ async function startPlay(fromFrame) {
   if (D.isBusy()) { D.toast('録音中は再生できません(音が録り込まれるため)'); return; }
   const t = E.take;
   if (!t) return;
+  if (useFx()) return startPreview(fromFrame != null ? (fromFrame - E.trim[0]) / Math.max(1, E.trim[1] - E.trim[0]) : (E.cursor - E.trim[0]) / Math.max(1, E.trim[1] - E.trim[0]));
   const my = ++playSeq;
+  E.pv = false;
   let from = fromFrame != null ? fromFrame : E.cursor;
   if (!(from >= E.trim[0] && from < E.trim[1] - t.sampleRate * 0.05)) from = E.trim[0];
   E.playEnd = sec(E.trim[1]);
@@ -221,10 +235,163 @@ async function startPlay(fromFrame) {
   if (my !== playSeq) return;
   if (ok) D.kick(); else stop();
 }
+
+// いま鳴っている位置を、元の素材のフレームで(加工後の音を鳴らしているときは null)
+function srcPos() { return E.playing && !E.pv ? Math.round(D.player.position() * E.take.sampleRate) : null; }
+// 区間の中で、いまどのあたりか(0〜1)。加工後の音でも素の音でも同じ物差し
+function relPos() {
+  if (!E.playing || !E.take) return 0;
+  const p = D.player.position();
+  if (E.pv) return E.playEnd ? Math.max(0, Math.min(1, p / E.playEnd)) : 0;
+  const a = sec(E.trim[0]), b = sec(E.trim[1]);
+  return b > a ? Math.max(0, Math.min(1, (p - a) / (b - a))) : 0;
+}
+
+// ---------- 加工を通した音(試聴用に計算して、別の置き場に書く) ----------
+const useFx = () => E.fx && activeChain(E.chain).length > 0;
+const PV = { key: '', file: null, frames: 0, worker: null, wkey: '', wait: null, seq: 0, name: '' };
+function invalidatePreview() { PV.key = ''; }
+function pvKey() {
+  const t = E.take;
+  return JSON.stringify([t.id, E.trim, E.angle, E.fadeIn, E.fadeOut, E.reverse, E.normalize, t.markers, activeChain(E.chain).map(resolve)]);
+}
+function chainJob(kind, outputs, st, chain) {
+  const t = E.take, sr = t.sampleRate;
+  const mods = activeChain(chain).map(resolve);
+  const tm = mods.find((m) => m.type === 'cut' && (m.params.tears || 0) > 0);
+  let tear = null;
+  if (tm) {
+    const id = tm.params.tearSrc || t.id, src = id === t.id ? t : (E.takesList || []).find((x) => x.id === id);
+    if (src) tear = { id: src.id, channels: src.channels, sampleRate: src.sampleRate, frames: src.frames };
+  }
+  return {
+    kind, srcId: t.id, channels: t.channels, sampleRate: sr, outputs,
+    pre: { edge: Math.round(ANGLES[st.angle] * sr), snap: st.angle === 90, reverse: st.reverse },
+    post: { fadeIn: Math.round(st.fadeIn * sr), fadeOut: Math.round(st.fadeOut * sr), normalize: st.normalize },
+    chain: mods, tear, maxIn: CHAIN_MAX_IN * sr, maxOut: CHAIN_MAX_OUT * sr
+  };
+}
+function runChain(job, onProgress) {
+  const w = new Worker(new URL('./lib/chain-worker.js', import.meta.url), { type: 'module' });
+  const p = new Promise((res, rej) => {
+    w.onerror = (e) => { e.preventDefault(); rej(new Error('計算係を起動できません' + (e.message ? '(' + e.message + ')' : ''))); };
+    w.onmessage = (e) => {
+      const d = e.data;
+      if (d.type === 'progress') onProgress(d.ratio);
+      else if (d.type === 'done') res(d.results);
+      else if (d.type === 'error') rej(new Error(d.message));
+    };
+    w.postMessage(job);
+  });
+  p.worker = w;
+  p.finally(() => w.terminate()).catch(() => {});
+  return p;
+}
+function chainStatus(text, ratio) {
+  $('c-status').textContent = text || '';
+  $('c-prog').hidden = ratio == null;
+  if (ratio != null) $('c-bar').style.width = (ratio * 100).toFixed(1) + '%';
+}
+async function ensurePreview() {
+  const key = pvKey();
+  if (PV.key === key && PV.file) return true;
+  if (PV.wkey === key && PV.wait) return PV.wait;
+  if (PV.worker) { PV.worker.terminate(); PV.worker = null; }
+  const t = E.take, sr = t.sampleRate;
+  const st = { angle: E.angle, fadeIn: E.fadeIn, fadeOut: E.fadeOut, reverse: E.reverse, normalize: E.normalize };
+  const name = 'pv' + (++PV.seq);
+  const marks = t.markers.filter((m) => m > E.trim[0] && m < E.trim[1]);
+  const job = chainJob('preview', [{ outId: name, start: E.trim[0], end: E.trim[1], marks }], st, E.chain);
+  if (E.trim[1] - E.trim[0] > CHAIN_MAX_IN * sr) D.toast('チェーンは区間の頭' + CHAIN_MAX_IN / 60 + '分にかかります', 3500);
+  chainStatus('加工を計算中… 0%', 0);
+  const pr = runChain(job, (r) => { if (PV.wkey === key) chainStatus('加工を計算中… ' + Math.round(r * 100) + '%', r); });
+  PV.worker = pr.worker; PV.wkey = key;
+  PV.wait = pr.then(async (results) => {
+    if (PV.wkey !== key) return false;
+    const r = results[0];
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('preview');
+    PV.file = await (await dir.getFileHandle(name + '.f32')).getFile();
+    PV.frames = r.frames; PV.key = key; PV.name = name;
+    chainStatus('加工後 ' + fmtSec(r.frames / sr) + (r.peak > 1 ? '・大きすぎ(作るときにノーマライズを)' : ''));
+    sweepPreview(name);
+    return true;
+  }, (err) => {
+    if (PV.wkey !== key) return false;
+    chainStatus('計算できませんでした: ' + D.errText(err));
+    return false;
+  }).finally(() => { if (PV.wkey === key) { PV.worker = null; PV.wait = null; PV.wkey = ''; } });
+  return PV.wait;
+}
+// 使っていない試聴ファイルを消す
+async function sweepPreview(keep) {
+  try {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('preview');
+    for await (const [n] of dir.entries()) if (n !== keep + '.f32') await dir.removeEntry(n).catch(() => {});
+  } catch (e) { /* 無ければよい */ }
+}
+async function startPreview(rel) {
+  const my = ++playSeq;
+  E.playing = true; E.pv = true;
+  $('e-play').textContent = '止める';
+  const ok = await ensurePreview();
+  if (my !== playSeq) return;
+  if (!ok) { stop(); return; }
+  const t = E.take, info = { sampleRate: t.sampleRate, channels: t.channels };
+  const dur = PV.frames / t.sampleRate;
+  const r = rel > 0 && rel < 0.98 ? rel : 0;
+  const from = r * dur;
+  E.playEnd = dur;
+  let played = false;
+  try {
+    if (E.loop && dur <= LOOP_MAX) {
+      E.loopKind = 'seamless';
+      D.stopPlay();
+      played = await D.player.playLoop(PV.file, info, 0, PV.frames, from);
+    } else {
+      E.loopKind = E.loop ? 'seek' : '';
+      played = await D.playFile(PV.file, info, () => { if (E.loop && E.playing && E.pv) startPreview(0); else stop(); }, from);
+    }
+  } catch (e) { D.toast('再生できません: ' + D.errText(e)); }
+  if (my !== playSeq) return;
+  if (played) D.kick(); else stop();
+}
+// チェーンが変わったら、鳴らしている途中なら計算し直して、同じあたりから鳴らし直す
+let fxTimer = 0;
+function chainChanged() {
+  invalidatePreview();
+  saveEdit();
+  drawFx();
+  if (!E.playing) { if (!useFx()) chainStatus(''); return; }
+  clearTimeout(fxTimer);
+  fxTimer = setTimeout(() => {
+    if (!E.playing || !E.take) return;
+    const rel = relPos();
+    if (useFx()) startPreview(rel);
+    else startPlay(E.trim[0] + Math.round(rel * (E.trim[1] - E.trim[0])));
+  }, 350);
+}
+function drawFx() {
+  const n = activeChain(E.chain).length;
+  $('c-fx').classList.toggle('on', E.fx); $('c-fx').setAttribute('aria-pressed', String(E.fx));
+  $('c-fx').textContent = E.fx ? '加工 オン' : '加工 オフ(素の音)';
+  $('c-fx').disabled = n === 0;
+  $('e-make').textContent = n && E.fx ? 'チェーンをかけて作る' : 'この区間で作る';
+}
+function toggleFx() {
+  E.fx = !E.fx;
+  drawFx();
+  if (!E.playing) return;
+  // 素の音と聴き比べ: 同じ割合の位置から
+  const rel = relPos();
+  if (useFx()) startPreview(rel);
+  else startPlay(E.trim[0] + Math.round(rel * (E.trim[1] - E.trim[0])));
+}
+
 function stop() {
   playSeq++;
   if (E.playing) D.stopPlay();
-  E.playing = false; E.loopKind = '';
+  if (E.pv && PV.key && E.take) chainStatus('加工後 ' + fmtSec(PV.frames / E.take.sampleRate));
+  E.playing = false; E.loopKind = ''; E.pv = false;
   $('e-play').textContent = '再生';
   $('e-playhead').hidden = true;
 }
@@ -235,21 +402,26 @@ function reloop() {
   clearTimeout(reloopTimer);
   reloopTimer = setTimeout(() => {
     if (!E.playing || !E.loop) return;
-    const p = Math.round(D.player.position() * E.take.sampleRate);
-    startPlay(p >= E.trim[0] && p < E.trim[1] ? p : E.trim[0]);
+    const p = srcPos();
+    startPlay(p != null && p >= E.trim[0] && p < E.trim[1] ? p : E.pv ? E.trim[0] + Math.round(relPos() * (E.trim[1] - E.trim[0])) : E.trim[0]);
   }, 120);
 }
 function toggleLoop() {
   E.loop = !E.loop;
   drawAll();
   if (!E.playing) return;
-  const p = Math.round(D.player.position() * E.take.sampleRate);
-  startPlay(p >= E.trim[0] && p < E.trim[1] ? p : E.trim[0]);
+  const p = srcPos();
+  startPlay(p != null && p >= E.trim[0] && p < E.trim[1] ? p : E.trim[0] + Math.round(relPos() * (E.trim[1] - E.trim[0])));
 }
 // main.js の描画ループから呼ばれる
 export function editTick() {
   if (!E.playing || !E.take) return false;
   const p = D.player.position();
+  if (E.pv) {
+    $('e-playhead').hidden = true;
+    $('c-status').textContent = '加工後 ' + fmtSec(p) + ' / ' + fmtSec(E.playEnd) + (E.loop ? '・ループ' : '');
+    return E.playing; // 終わりは再生側が知らせる
+  }
   const f = p * E.take.sampleRate;
   $('e-playhead').hidden = !inView(f);
   $('e-playhead').style.left = pct(f);
@@ -403,7 +575,7 @@ function bindFine() {
   $('e-here').onclick = () => {
     const t = E.take;
     if (!t) return;
-    const f = E.playing ? Math.round(D.player.position() * t.sampleRate) : E.cursor;
+    const f = srcPos() != null ? srcPos() : E.cursor;
     setTrim(E.pick, f); follow(E.pick); saveEdit();
     if (E.pick === 0 && E.trim[0] !== f) D.toast('終わりより後ろには置けません');
     if (E.pick === 1 && E.trim[1] !== f) D.toast('始まりより前には置けません');
@@ -414,7 +586,7 @@ function bindFine() {
 function addMark() {
   const t = E.take;
   if (!t || busy()) return;
-  const f = E.playing ? Math.round(D.player.position() * t.sampleRate) : E.cursor;
+  const f = srcPos() != null ? srcPos() : E.cursor;
   if (f <= 0 || f >= t.frames) { D.toast('端には印をつけられません'); return; }
   if (t.markers.some((m) => Math.abs(m - f) < t.sampleRate * 0.01)) { D.toast('すぐ近くに印があります'); return; }
   t.markers = t.markers.concat([f]).sort((a, b) => a - b);
@@ -458,11 +630,16 @@ async function produce(kind) {
     reverse: st.reverse, normalize: st.normalize
   };
   const progress = (r) => { if (!job) return; job.text = verb + ' ' + Math.round(r * 100) + '%'; if (E.take) $('e-busy').textContent = job.text; };
+  const withChain = useFx();
+  const chain = withChain ? JSON.parse(JSON.stringify(activeChain(E.chain))) : [];
+  if (withChain) for (const o of outputs) o.marks = t.markers.filter((m) => m > o.start && m < o.end);
   const registered = new Set();
   const made = [];
   let err = null;
   const run = async () => {
-    const results = await render({ srcId: t.id, channels: t.channels, sampleRate: sr, outputs, ops }, progress);
+    const results = withChain
+      ? await runChain(chainJob('make', outputs, st, chain), progress)
+      : await render({ srcId: t.id, channels: t.channels, sampleRate: sr, outputs, ops }, progress);
     const codes = (await listTakes()).map((x) => x.code);
     for (let i = 0; i < results.length; i++) {
       const r = results[i];
@@ -470,13 +647,13 @@ async function produce(kind) {
       const code = nextCode(codes, new Date(base)); codes.push(code);
       const label = kind === 'split' ? String.fromCharCode(65 + (i % 26)) : '区間';
       // 区間の中の印を引き継ぐ(リバースなら向きも反転)
-      const inner = kind === 'split' ? [] : t.markers.filter((m) => m > r.start && m < r.end)
+      const inner = kind === 'split' || withChain ? [] : t.markers.filter((m) => m > r.start && m < r.end)
         .map((m) => (st.reverse ? r.end - m : m - r.start)).sort((a, b) => a - b);
       const nt = {
         id: r.outId, code, createdAt: base + i, mode: t.mode, sampleRate: sr, channels: t.channels,
         frames: r.frames, markers: inner, memo: ((t.memo || t.code) + ' ' + label).slice(0, 40), status: 'done',
-        degrade: t.degrade || 0, worked: true, parent: t.id,
-        recipe: { start: r.start, end: r.end, angle: st.angle, fadeIn: st.fadeIn, fadeOut: st.fadeOut, reverse: st.reverse, normalize: st.normalize }
+        degrade: Math.max(t.degrade || 0, chainDegrade(chain)), worked: true, parent: t.id,
+        recipe: { start: r.start, end: r.end, angle: st.angle, fadeIn: st.fadeIn, fadeOut: st.fadeOut, reverse: st.reverse, normalize: st.normalize, chain }
       };
       await putPeaks(nt.id, r.peaks);
       await putTake(nt);

@@ -1,0 +1,136 @@
+// チェーンの計算係(module worker)。区間を読み、モジュールを上から順にかけて、ファイルに書く
+// job: { kind: 'preview' | 'make', srcId, channels, sampleRate,
+//        outputs: [{ outId, start, end, marks }], pre: { edge, snap, reverse }, post: { fadeIn, fadeOut, normalize },
+//        chain: [resolve() の結果], tear: { id, channels, sampleRate, frames } | null, maxIn, maxOut }
+import * as T from './dsp/time.js';
+import * as M from './dsp/media.js';
+import * as S from './dsp/struct.js';
+import { rng, planesOf, lenOf } from './dsp/util.js';
+
+const FN = { pitch: T.pitch, stretch: T.stretch, grain: T.grain, loop: T.loop, reverse: T.reverse, curve: T.curve, tape: M.tape, cut: S.cut, layer: S.layer };
+
+self.onmessage = (e) => {
+  run(e.data).catch((err) => self.postMessage({ type: 'error', message: (err && (err.message || err.name)) || String(err) }));
+};
+
+async function readRange(file, ch, s, e) {
+  const x = new Float32Array(await file.slice(s * 4 * ch, e * 4 * ch).arrayBuffer());
+  const n = Math.floor(x.length / ch), planes = planesOf(ch, n);
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) planes[c][i] = x[i * ch + c];
+  return planes;
+}
+
+async function run(job) {
+  const root = await navigator.storage.getDirectory();
+  const takes = await root.getDirectoryHandle('takes');
+  const src = await (await takes.getFileHandle(job.srcId + '.f32')).getFile();
+  const ch = job.channels, sr = job.sampleRate, total = Math.floor(src.size / (4 * ch));
+  const outDir = job.kind === 'preview' ? await root.getDirectoryHandle('preview', { create: true }) : takes;
+  // 引き裂き用の別素材(先頭から最大60秒)
+  let tear = null;
+  if (job.tear) {
+    try {
+      const tf = await (await takes.getFileHandle(job.tear.id + '.f32')).getFile();
+      const tn = Math.min(job.tear.frames, Math.floor(tf.size / (4 * job.tear.channels)), sr * 60);
+      const tp = await readRange(tf, job.tear.channels, 0, tn);
+      tear = Array.from({ length: ch }, (_, c) => tp[c % tp.length]);
+    } catch (err) { tear = null; }
+  }
+  const results = [];
+  const nOut = job.outputs.length;
+  for (let j = 0; j < nOut; j++) {
+    const o = job.outputs[j];
+    const step = (a, b) => (r) => self.postMessage({ type: 'progress', ratio: (j + a + (b - a) * Math.max(0, Math.min(1, r))) / nOut });
+    let s = Math.max(0, Math.min(total, o.start)), en = Math.max(s, Math.min(total, o.end));
+    if (en - s > job.maxIn) en = s + job.maxIn;
+    // 90°: 切り口をゼロクロスへ(端では寄せない)
+    if (job.pre.snap) {
+      const near = async (pos) => {
+        const w = Math.round(sr * 0.005), a = Math.max(0, pos - w), b = Math.min(total, pos + w);
+        const x = await readRange(src, ch, a, b);
+        let best = pos, bd = Infinity;
+        for (let i = 1; i < lenOf(x); i++) {
+          let v0 = 0, v1 = 0; for (let c = 0; c < ch; c++) { v0 += x[c][i - 1]; v1 += x[c][i]; }
+          if ((v0 <= 0 && v1 > 0) || (v0 >= 0 && v1 < 0)) { const d = Math.abs(a + i - pos); if (d < bd) { bd = d; best = a + i; } }
+        }
+        return best;
+      };
+      if (s > 0) s = await near(s);
+      if (en < total) en = await near(en);
+    }
+    let planes = await readRange(src, ch, s, en);
+    if (!lenOf(planes)) { results.push({ outId: o.outId, frames: 0, start: s, end: en }); continue; }
+    // 下ごしらえ: 切り口のフェード、反転
+    edge(planes, job.pre.edge);
+    if (job.pre.reverse) planes = planes.map((x) => x.slice().reverse());
+    // チェーン
+    const mods = job.chain, per = 0.9 / Math.max(1, mods.length);
+    let marks = (o.marks || []).map((x) => x - s); // 印が使えるのは、長さが変わるまで
+    if (job.pre.reverse) marks = marks.map((x) => lenOf(planes) - x).reverse();
+    for (let k = 0; k < mods.length; k++) {
+      const m = mods[k], fn = FN[m.type];
+      if (!fn) continue;
+      const ctx = {
+        sr, rng: rng(m.seed + j * 7919), progress: step(0.05 + k * per, 0.05 + (k + 1) * per),
+        marks, maxOut: job.maxOut, tear, index: j
+      };
+      const before = lenOf(planes);
+      planes = fn(planes, m.params, ctx);
+      if (lenOf(planes) !== before || m.type === 'cut') marks = [];
+      if (lenOf(planes) > job.maxOut) planes = planes.map((x) => x.slice(0, job.maxOut));
+      if (!lenOf(planes)) break;
+    }
+    const n = lenOf(planes);
+    // 仕上げ: フェード、ノーマライズ
+    fade(planes, Math.round(job.post.fadeIn), Math.round(job.post.fadeOut));
+    let peak = 0;
+    for (const x of planes) for (let i = 0; i < n; i++) { const a = x[i] < 0 ? -x[i] : x[i]; if (a > peak) peak = a; }
+    if (job.post.normalize && peak > 1e-6) {
+      const g = Math.min(0.98 / peak, 16);
+      for (const x of planes) for (let i = 0; i < n; i++) x[i] *= g;
+      peak *= g;
+    }
+    // 書く(作るときは .part に書いてから名前を変える)
+    const canMove = typeof FileSystemFileHandle !== 'undefined' && typeof FileSystemFileHandle.prototype.move === 'function';
+    const tmp = job.kind === 'make' && canMove ? o.outId + '.part' : o.outId + '.f32';
+    const fh = await outDir.getFileHandle(tmp, { create: true });
+    const h = await fh.createSyncAccessHandle();
+    const peaks = new Uint8Array(Math.ceil(n / Math.round(sr / 10)));
+    try {
+      h.truncate(0);
+      const B = 48000, buf = new Float32Array(B * ch);
+      const pstep = Math.round(sr / 10);
+      for (let f = 0; f < n; f += B) {
+        const len = Math.min(B, n - f);
+        for (let i = 0; i < len; i++) for (let c = 0; c < ch; c++) {
+          const v = planes[c][f + i];
+          buf[i * ch + c] = v;
+          const a = v < 0 ? -v : v, pi = Math.floor((f + i) / pstep), pv = Math.min(255, Math.round(Math.min(1, a) * 255));
+          if (pv > peaks[pi]) peaks[pi] = pv;
+        }
+        const view = len === B ? buf : buf.subarray(0, len * ch);
+        if (h.write(view, { at: f * 4 * ch }) !== view.byteLength) throw new Error('書き込みが途中で止まりました(空き容量を確認してください)');
+      }
+      h.flush();
+    } finally { h.close(); }
+    if (tmp.endsWith('.part')) await fh.move(o.outId + '.f32');
+    results.push({ outId: o.outId, frames: n, start: s, end: en, peaks, peak });
+    self.postMessage({ type: 'progress', ratio: (j + 1) / nOut });
+  }
+  self.postMessage({ type: 'done', results });
+}
+
+function edge(planes, f) {
+  const n = lenOf(planes);
+  f = Math.min(Math.round(f), n >> 1);
+  if (f <= 0) return;
+  for (const x of planes) for (let i = 0; i < f; i++) { const g = 0.5 - 0.5 * Math.cos((Math.PI * i) / f); x[i] *= g; x[n - 1 - i] *= g; }
+}
+function fade(planes, fi, fo) {
+  const n = lenOf(planes);
+  fi = Math.min(fi, n >> 1); fo = Math.min(fo, n >> 1);
+  for (const x of planes) {
+    for (let i = 0; i < fi; i++) x[i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / fi);
+    for (let i = 0; i < fo; i++) x[n - 1 - i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / fo);
+  }
+}
