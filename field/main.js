@@ -120,11 +120,18 @@ async function stopRec(note) {
   let res = null;
   try { res = await recorder.stop(); } catch (e) { res = null; }
   try {
-    if (res) { take.frames = res.frames; take.peaks = res.peaks; }
-    else await recoverTake(take); // 保存係から返事がなければ、ファイルから復元する
+    // 保存係の返事と、実際のファイルの長さの大きい方を信じる
+    const size = await takeFileSize(take.id);
+    const fileFrames = size > 0 ? Math.floor(size / 4 / take.channels) : 0;
+    if (res && res.frames >= fileFrames) { take.frames = res.frames; take.peaks = res.peaks; }
+    else await recoverTake(take);
     take.markers = state.marks.map((s) => Math.min(take.frames, Math.round(s * take.sampleRate)));
     take.status = 'done';
-    if (take.frames > 0) {
+    const cur = await getTake(take.id);
+    if (cur && cur.status === 'done') {
+      // 別の画面(再読み込み後など)ですでに復元済み。印だけ足す
+      if (!cur.markers.length && take.markers.length) { cur.markers = take.markers; await putTake(cur); }
+    } else if (take.frames > 0) {
       await putTake(take);
       toast((note ? note + ' ' : '') + '保存しました ' + take.code + '(' + fmtLen(take.frames / take.sampleRate) + ')');
     } else {
@@ -368,22 +375,28 @@ async function recoverTake(take) {
   take.peaks = take.frames > 0 ? peaksOf(await readTake(take.id, take.channels), take.sampleRate) : [];
   take.recovered = true;
 }
+async function restoreOne(id) {
+  const t = await getTake(id);
+  if (!t || t.status !== 'recording') return false; // すでに保存済み
+  await recoverTake(t);
+  if (t.frames > 0) { t.status = 'done'; await putTake(t); return true; }
+  await deleteTake(t.id); await deleteTakeFile(t.id);
+  return false;
+}
 async function housekeeping() {
   const takes = await listTakes();
-  let busy = new Set();
-  if (navigator.locks && navigator.locks.query) {
-    const q = await navigator.locks.query();
-    busy = new Set((q.held || []).map((l) => l.name));
-  }
+  const pending = takes.filter((t) => t.status === 'recording');
   let restored = 0;
-  for (const t of takes) {
-    if (t.status !== 'recording' || busy.has('rec-' + t.id)) continue;
-    await recoverTake(t);
-    if (t.frames > 0) { t.status = 'done'; await putTake(t); restored++; }
-    else { await deleteTake(t.id); await deleteTakeFile(t.id); }
+  for (const t of pending) {
+    if (navigator.locks) {
+      // 録音していた画面が閉じ終わる(鍵が外れる)のを待ってから復元する。待つ間も画面は使える
+      navigator.locks.request('rec-' + t.id, () => restoreOne(t.id)).then((ok) => {
+        if (ok) { toast('途中で止まった録音を復元しました ' + t.code, 4000); renderShelf(); }
+      }).catch(() => {});
+    } else if (await restoreOne(t.id)) restored++;
   }
-  const known = new Set((await listTakes()).map((t) => t.id + '.f32'));
-  for (const name of busy) known.add(name.replace(/^rec-/, '') + '.f32');
+  // 迷子ファイル(情報のない録音データ)を掃除。録音途中のものは残す
+  const known = new Set(takes.map((t) => t.id + '.f32'));
   for (const name of await listTakeFiles()) {
     if (!known.has(name)) await deleteTakeFile(name.replace(/\.f32$/, ''));
   }

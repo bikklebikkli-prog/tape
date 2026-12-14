@@ -123,8 +123,10 @@ with sync_playwright() as p:
     time.sleep(3.5)  # 保存係は3秒ごとに書き出しを確定する
     page.reload()
     page.wait_for_function('window.__field', timeout=10000)
-    page.wait_for_function("window.__field.listTakes().then(t => t.every(x => x.status === 'done'))", timeout=10000)
-    t = page.evaluate(TAKES)
+    for _ in range(40):  # 復元は前の画面の鍵が外れてから行われるので、少し待つ
+        t = page.evaluate(TAKES)
+        if all(x['status'] == 'done' for x in t): break
+        time.sleep(0.25)
     check('落ちた録音を復元', len(t) == 3 and t[0].get('recovered') and t[0]['frames'] > 48000, [(x['code'], x.get('recovered'), x['frames']) for x in t])
 
     # 迷子ファイルの掃除
