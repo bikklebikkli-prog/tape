@@ -90,6 +90,7 @@
         <div class="mono muted small" id="e-meta"></div>
       </div>
     </header>
+    <button class="zchip redo" id="e-redo" hidden>↩ 元のカセットに戻って作り直す</button>
 
     <div class="deck">
       <div class="overview" id="e-over" aria-label="全体。タップでその辺りを表示"><div class="ov-trim" id="e-ov-trim"></div><div class="ov-view" id="e-ov-view"></div></div>
@@ -141,6 +142,11 @@
         <button class="addbtn" data-k="struct" style="--kc:#9B6BD6">+構成</button>
       </div>
       <div class="c-menu" id="c-menu" hidden></div>
+      <div class="c-row">
+        <button class="btn" id="c-recipe">レシピ</button>
+        <button class="btn kite-btn" id="c-kite" aria-label="カイト: 印のところで切って放り投げる">カイト(放り投げる)</button>
+      </div>
+      <div class="c-sheet" id="c-sheet" hidden></div>
       <div class="progress thin" id="c-prog" hidden><div id="c-bar"></div></div>
       <p class="muted small" id="c-status" aria-live="polite"></p>
     </div>

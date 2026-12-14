@@ -215,5 +215,6 @@ export const BUILTIN_RECIPES = [
     ['stretch', { factor: 20, win: 0.4 }], ['loop', { len: 8, xf: 1, repeats: 3 }]] }
 ];
 export function recipeChain(r) {
-  return r.chain.map((x) => (Array.isArray(x) ? makeModule(x[0], x[1]) : Object.assign({}, x, { id: makeModule(x.type).id, params: Object.assign({}, x.params) })));
+  // 保存したレシピは種(投げた結果)もそのまま。id だけ新しくする
+  return r.chain.map((x) => (Array.isArray(x) ? makeModule(x[0], x[1]) : Object.assign(JSON.parse(JSON.stringify(x)), { id: makeModule(x.type).id })));
 }

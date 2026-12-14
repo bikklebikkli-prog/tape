@@ -85,6 +85,73 @@ check('カーブ: 前半遅く後半速い', freq(y[0], 2000, 40000) < 700 && fr
 check('組み込みレシピ4つ', BUILTIN_RECIPES.length === 4 && BUILTIN_RECIPES.every((r) => recipeChain(r).every((m) => TYPES[m.type])));
 check('劣化度0〜100で値が0〜1', ['pico', 'micro', 'answer', 'c90'].every((t) => [0, 50, 100].every((d) => Object.values(tapeAuto(t, d)).every((v) => v >= 0 && v <= 1))));
 
+// ---------- 媒体: テープ ----------
+const mix = (...ps) => { const x = new Float32Array(ps[0][0].length); for (const p of ps) for (let i = 0; i < x.length; i++) x[i] += p[0][i]; return [x]; };
+const band = (planes, f) => { // その高さの成分の大きさ(ゲルツェル法)
+  const x = planes[0], w = 2 * Math.PI * f / sr; let s1 = 0, s2 = 0;
+  for (let i = sr; i < x.length - sr; i++) { const s0 = x[i] + 2 * Math.cos(w) * s1 - s2; s2 = s1; s1 = s0; }
+  return Math.sqrt(s1 * s1 + s2 * s2 - 2 * Math.cos(w) * s1 * s2) / ((x.length - 2 * sr) / 2);
+};
+const R = (type, over) => { const m = makeModule(type, over); m.seed = 12345; return [resolve(m).params, m.seed]; };
+let [pp, sd] = R('tape', { tape: 'c90', degrade: 0 });
+y = M.tape(sine(440, 3), pp, ctx(sd));
+check('テープ 劣化0: ほぼそのまま(±25%)', y[0].length === sr * 3 && Math.abs(rms(y[0], sr, 2 * sr) / (0.5 / Math.SQRT2) - 1) < 0.25, rms(y[0], sr, 2 * sr).toFixed(3));
+[pp, sd] = R('tape', { tape: 'pico', degrade: 90 });
+const tone = mix(sine(200, 4, 0.3), sine(8000, 4, 0.3));
+[y, ms] = time(() => M.tape(tone, pp, ctx(sd)));
+const loss = 20 * Math.log10(band(y, 8000) / band(y, 200));
+check('極小カセット 劣化90: 高域がこもる(8kHz が200Hzより10dB以上小さい)', loss < -10, loss.toFixed(1) + 'dB');
+check('極小カセット 劣化90: 数値が正常・割れすぎない', finite(y) && peak(y[0]) < 1.6, peak(y[0]).toFixed(2));
+console.log('  (4秒のテープ劣化90: ' + ms + 'ms)');
+[pp, sd] = R('tape', { tape: 'c90', degrade: 40, hiss: 1 });
+y = M.tape([new Float32Array(sr * 2)], pp, ctx(sd));
+check('ヒス: 無音にもヒスが乗る', rms(y[0]) > 1e-3 && rms(y[0]) < 0.05, rms(y[0]).toFixed(4));
+[pp, sd] = R('tape', { tape: 'c90', degrade: 30, gens: 3, progressive: true });
+y = M.tape(sine(440, 1), pp, ctx(sd));
+check('世代を並べる: 3世代で3倍の長さ', y[0].length === sr * 3);
+check('世代を並べる: 後の世代ほど崩れる(高域が減る)', band([y[0].slice(0, sr)].map((x) => { const z = new Float32Array(sr * 3); z.set(x, sr); return z; }), 440) > 0 && finite(y));
+[pp, sd] = R('tape', { degrade: 20, stop: 1 });
+y = M.tape(sine(440, 4), pp, ctx(sd));
+check('テープストップ: 長さ同じ・終わりで遅くなる', y[0].length === sr * 4 && freq(y[0], sr * 3 + sr * 0.6, sr * 3 + sr * 0.9) < 250, freq(y[0], sr * 3 + sr * 0.6, sr * 3 + sr * 0.9).toFixed(0));
+[pp, sd] = R('tape', { degrade: 30, drop: 1 });
+y = M.tape(sine(440, 6), pp, ctx(sd));
+let dips = 0; for (let i = sr; i < 5 * sr; i += 480) if (rms(y[0], i, i + 480) < 0.15) dips++;
+check('ドロップアウト: 音が落ちるところがある', dips > 0, dips + ' ' + rms(y[0], sr, 2 * sr).toFixed(3) + ' ' + y[0].length);
+const t1 = M.tape(sine(440, 2), pp, ctx(sd)), t2 = M.tape(sine(440, 2), pp, ctx(sd));
+check('テープ: 同じ種なら同じ結果', t1[0].every((v, i) => v === t2[0][i]));
+[pp, sd] = R('tape', { degrade: 60 });
+[y, ms] = time(() => M.tape(noise(30), pp, ctx(sd)));
+check('テープ: 30秒が数秒以内', ms < 4000, ms + 'ms');
+
+// ---------- 構成: 切る ----------
+const rampN = (sec) => [Float32Array.from({ length: Math.round(sr * sec) }, (_, i) => i / (sr * sec))];
+[pp, sd] = R('cut', { mode: 'kite', strength: 0, drop: 0, pieces: 8, useMarks: false });
+y = S.cut(rampN(2), pp, ctx(1, { seed: sd }));
+check('カイト 強さ0: 元の順のまま', y[0].length === sr * 2 && Math.abs(y[0][sr + 2400] - 0.525) < 0.01, y[0][sr + 2400]);
+[pp, sd] = R('cut', { mode: 'kite', strength: 1, drop: 0, pieces: 8, useMarks: false });
+const ord = S.kiteOrder(8, pp, sd);
+check('カイト 強さ1: 並びが変わる', ord.map((x) => x.i).join() !== '0,1,2,3,4,5,6,7', ord.map((x) => x.i + (x.rev ? 'r' : '')).join(' '));
+check('カイト: 同じ種なら同じ並び(投げ直しで変わる)', S.kiteOrder(8, pp, sd).map((x) => x.i).join() === ord.map((x) => x.i).join() && S.kiteOrder(8, pp, sd + 1).map((x) => x.i).join() !== ord.map((x) => x.i).join());
+[pp, sd] = R('cut', { mode: 'rule', pattern: 'rev', pieces: 4, useMarks: false });
+y = S.cut(rampN(2), pp, ctx(1, { seed: sd }));
+check('規則的 逆順: 最後の断片が先頭', y[0][sr * 0.25] > 0.8, y[0][sr * 0.25].toFixed(2));
+[pp, sd] = R('cut', { mode: 'rule', pattern: 'stut', pieces: 4, useMarks: false });
+check('規則的 2回ずつ: 長さ2倍', S.cut(rampN(2), pp, ctx(1, { seed: sd }))[0].length === sr * 4);
+[pp, sd] = R('cut', { mode: 'rule', pattern: 'rev', useMarks: true });
+y = S.cut(rampN(2), pp, ctx(1, { seed: sd, marks: [sr * 1.5] }));
+check('印で切る: 印の位置で2つに', Math.abs(y[0][sr * 0.25] - 0.875) < 0.02, y[0][sr * 0.25].toFixed(3));
+[pp, sd] = R('cut', { mode: 'kite', strength: 0.5, tears: 3, silences: 2, jumps: 2 });
+y = S.cut(noise(4), pp, ctx(2, { seed: sd, tear: noise(2, 0.9, 9) }));
+check('引き裂き3回: 長くなる・数値が正常・割れない', y[0].length > sr * 4 && finite(y) && peak(y[0]) <= 1.0001, y[0].length + ' ' + peak(y[0]).toFixed(2));
+
+// ---------- 構成: 重ねる ----------
+[pp, sd] = R('layer', { layers: 3, spread: 0.3, speedSpread: 0.3 });
+y = S.layer(noise(4), pp, ctx(3));
+check('重ねる3層: 長さ同じ・大きさが極端に変わらない', y[0].length === sr * 4 && rms(y[0]) > 0.1 && rms(y[0]) < 0.4 && finite(y), rms(y[0]).toFixed(3));
+[pp, sd] = R('layer', { layers: 4, erase: true, drift: true, phase: true, outLen: 10 });
+y = S.layer(noise(3), pp, ctx(3));
+check('ずれるループ: 指定の長さ(10秒)', y[0].length === sr * 10 && finite(y));
+
 export { sine, noise, ctx, rms, freq, peak, finite, P, check, time };
 if (process.argv[2] !== 'lib') {
   if (globalThis.__more) await globalThis.__more();

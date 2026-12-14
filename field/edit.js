@@ -27,20 +27,27 @@ const fmtSec = (s) => Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4,
 export function initEdit(deps) {
   D = deps;
   bind();
-  initChainUI({ onChange: chainChanged, takes: () => (E.takesList || []).filter((x) => !E.take || x.id !== E.take.id) });
+  initChainUI({
+    onChange: chainChanged,
+    takes: () => (E.takesList || []).filter((x) => !E.take || x.id !== E.take.id),
+    pieces: () => (E.take ? marksIn().length + 1 : 0),
+    onKite: () => { if (!E.playing) play(); }
+  });
   $('c-fx').onclick = toggleFx;
   // 前回の試聴ファイルを片付ける
   navigator.storage.getDirectory().then((r) => r.removeEntry('preview', { recursive: true })).catch(() => {});
 }
 
 // ---------- 開く ----------
-export async function openEdit(id) {
+// over: 作り直しのとき、元のカセットに載せる区間・チェーン(加工したカセットの recipe)
+export async function openEdit(id, over) {
+  if (E.take) { stop(); await saveEdit(true); } // いじる画面から別のカセットへ移るとき
   await pending; // 直前の保存が終わってから読む(古い内容を出さない)
   const take = await getTake(id);
   if (!take || take.status !== 'done') { D.toast('このカセットは開けません'); return; }
   D.stopPlay();
   E.take = take;
-  const ed = take.edit || {};
+  const ed = Object.assign({}, take.edit || {}, over || {});
   E.trim = Array.isArray(ed.trim) && ed.trim[1] > ed.trim[0] && ed.trim[1] <= take.frames ? ed.trim.slice() : [0, take.frames];
   E.angle = ed.angle || 45; E.fadeIn = ed.fadeIn || 0; E.fadeOut = ed.fadeOut || 0;
   E.reverse = !!ed.reverse; E.normalize = !!ed.normalize;
@@ -53,6 +60,14 @@ export async function openEdit(id) {
     (take.parent ? '・加工済み' : '') + (take.recovered ? '・復元' : '');
   E.peaks = await getPeaks(id);
   E.takesList = (await listTakes()).filter((x) => x.status === 'done');
+  // 加工したカセットなら、元に戻って作り直せる
+  const parent = take.parent && take.recipe && E.takesList.find((x) => x.id === take.parent);
+  $('e-redo').hidden = !parent;
+  $('e-redo').onclick = parent ? () => {
+    const r = take.recipe;
+    openEdit(parent.id, { trim: [r.start, r.end], angle: r.angle, fadeIn: r.fadeIn, fadeOut: r.fadeOut, reverse: r.reverse, normalize: r.normalize, chain: r.chain || [] })
+      .then(() => { saveEdit(); D.toast('元のカセットに、同じ区間とチェーンを載せました'); });
+  } : null;
   D.go('edit');
   drawWave();
   showBusy();

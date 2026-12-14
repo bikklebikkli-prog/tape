@@ -7,7 +7,7 @@ import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
 import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob } from './edit.js';
 import { initDub, openDub, dubState, resolveDest, fileName } from './dub.js';
 
-export const VERSION = 'field-0.5.0';
+export const VERSION = 'field-0.6.0';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();

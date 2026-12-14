@@ -39,7 +39,7 @@ with sync_playwright() as p:
     errors = []
     page.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
     page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
-    page.on('dialog', lambda d: d.accept())
+    page.on('dialog', lambda d: d.accept('テスト用') if d.type == 'prompt' else d.accept())
     page.goto(URL)
     page.wait_for_function("document.getElementById('rec-code').textContent.startsWith('FR_2')", timeout=10000)
     page.evaluate(MAKE, ['tk1', 'FR_20261215_001', 4, 440, 2])
@@ -167,6 +167,79 @@ with sync_playwright() as p:
     page.click('#e-play'); page.click('#e-loop')
     page.click('.tab[data-go=rec]'); time.sleep(0.3)
     check('画面を移ると止まる', not page.evaluate(PL + '.playing()'))
+    # ---- フェーズ2-2: 媒体・構成・レシピ・カイト・作り直し ----
+    page.click('.tab[data-go=shelf]'); page.locator('.tapebtn[data-id="tk2"]').click(); page.wait_for_selector('#screen-edit:not([hidden])'); time.sleep(0.3)
+    while page.locator('#c-list .mod').count(): page.locator('#c-list .mod-x').first.click()
+    page.click('#c-add button[data-k="media"]')
+    check('+媒体ですぐテープが積まれる', page.evaluate(ST + '.chain.map(m => m.type)') == ['tape'])
+    check('テープの種類を選べる', page.locator('.mod.open .seg[data-k="tape"] button').count() == 4)
+    page.click('.mod.open .seg[data-k="tape"] button[data-v="pico"]')
+    page.click('.mod.open .lvl[data-l="detail"]')
+    auto = page.text_content('.mod.open .details')
+    check('詳細は劣化度に連動(自動)', auto.count('自動') >= 6, auto[:80])
+    # 劣化度つまみを回すと、自動の値が動く
+    before = page.input_value('.mod.open input[data-p="sat"]')
+    page.evaluate("document.querySelector('.mod.open .knob').focus()")
+    for _ in range(10): page.keyboard.press('ArrowUp')
+    after = page.input_value('.mod.open input[data-p="sat"]')
+    check('劣化度を上げると飽和も上がる', int(after) > int(before), (before, after))
+    # 個別に上書き → ↺ で自動に戻す
+    page.locator('.mod.open input[data-p="hiss"]').fill('900')
+    check('個別に上書きできる', page.evaluate(ST + '.chain[0].params.hiss') > 0.85)
+    page.click('.mod.open button[data-r="hiss"]')
+    check('↺で自動に戻る', page.evaluate(ST + '.chain[0].params.hiss') is None)
+    page.click('#e-play'); page.wait_for_function(PL + '.playing()', timeout=20000); time.sleep(0.4)
+    check('テープを通して鳴る', page.evaluate(ST + '.pv'))
+    page.click('#e-play')
+
+    # カイトボタン: 切る(カイト)が足され、並びが見え、鳴る
+    page.click('#c-kite')
+    page.wait_for_function(PL + '.playing()', timeout=20000)
+    ch = page.evaluate(ST + '.chain.map(m => m.type + ":" + (m.params.mode || ""))')
+    check('カイトで「切る(カイト)」が積まれる', ch[-1] == 'cut:kite', ch)
+    sky = page.locator('.mod.open .kite-sky span').count()
+    check('投げた並びが見える(印2つ→3断片)', sky == 3, sky)
+    seed1 = page.evaluate(ST + '.chain[1].seed')
+    page.click('#c-kite'); time.sleep(0.3)
+    seed2 = page.evaluate(ST + '.chain[1].seed')
+    check('もう一度押すと投げ直す', seed2 != seed1 and page.evaluate(ST + '.chain.length') == 2)
+    page.click('.mod.open button[data-kite="undo"]')
+    check('直前の並びに戻せる', page.evaluate(ST + '.chain[1].seed') == seed1)
+    page.click('#e-play')
+
+    # レシピ: 保存 → 組み込みを読む → 自分のを読む
+    page.click('#c-recipe'); page.wait_for_selector('#c-sheet:not([hidden])')
+    check('組み込みレシピ4つ', page.locator('#c-sheet button[data-use^="r-"]').count() == 4)
+    page.click('#c-sheet button[data-save]'); page.wait_for_selector('#c-sheet button[data-del]', timeout=5000)
+    check('今のチェーンを保存', page.locator('#c-sheet button[data-del]').count() == 1)
+    page.click('#c-sheet button[data-use="r-decay"]'); time.sleep(0.3)
+    check('組み込みレシピで置き換わる', page.evaluate(ST + '.chain.map(m => m.type)') == ['loop', 'tape'], page.evaluate(ST + '.chain.map(m => m.type)'))
+    page.click('#c-recipe'); page.wait_for_selector('#c-sheet:not([hidden])'); page.locator('#c-sheet button[data-use^="u"]').click(); time.sleep(0.3)
+    rc = page.evaluate(ST + '.chain.map(m => m.type)'); sd = page.evaluate(ST + '.chain[1].seed')
+    check('自分のレシピを読む(投げた結果ごと)', rc == ['tape', 'cut'] and sd == seed1, (rc, sd, seed1))
+
+    # 各レシピで作れる(数値が正常・長さ)
+    for rid in ['r-decay', 'r-magnet', 'r-pico', 'r-drone']:
+        page.click('#c-recipe'); page.wait_for_selector('#c-sheet:not([hidden])'); page.click(f'#c-sheet button[data-use="{rid}"]'); time.sleep(0.2)
+        page.evaluate("document.getElementById('toast').textContent = ''")
+        page.click('#e-make')
+        page.wait_for_function("document.getElementById('toast').textContent.includes('作りました') || document.getElementById('toast').textContent.includes('作れません')", timeout=60000)
+        check(f'レシピ {rid} で作れる', '作りました' in page.text_content('#toast'), page.text_content('#toast'))
+    t = page.evaluate('window.__field.listTakes()')
+    pico = [x for x in t if x.get('parent') == 'tk2' and x['recipe'].get('chain') and x['recipe']['chain'][0]['type'] == 'tape' and x['recipe']['chain'][0]['params']['tape'] == 'pico' and len(x['recipe']['chain']) == 1]
+    check('劣化の強い素材はラベルが黄ばむ(degrade)', pico and pico[-1]['degrade'] >= 80, pico and pico[-1]['degrade'])
+    decay = [x for x in t if x.get('parent') == 'tk2' and x['recipe'].get('chain') and [m['type'] for m in x['recipe']['chain']] == ['loop', 'tape']]
+    check('減衰テープループ: 2秒×8世代=16秒', decay and abs(decay[-1]['frames'] - 16 * 48000) < 10, decay and decay[-1]['frames'])
+
+    # 作り直し: 加工したカセットから元へ
+    page.click('#e-back'); page.wait_for_selector('#screen-shelf:not([hidden])')
+    page.locator('.tapebtn[data-id="' + pico[-1]['id'] + '"]').click(); page.wait_for_selector('#screen-edit:not([hidden])'); time.sleep(0.3)
+    check('加工したカセットに作り直しボタン', not page.is_hidden('#e-redo'))
+    page.click('#e-redo'); time.sleep(0.6)
+    check('元のカセットに区間とチェーンが載る', page.evaluate(ST + '.take.id') == 'tk2' and page.evaluate(ST + '.chain.map(m => m.params.tape)') == ['pico'])
+    check('元のカセットには作り直しボタンなし', page.is_hidden('#e-redo'))
+    page.screenshot(path='/tmp/chain2.png', full_page=True)
+
     check('エラーなし', not errors, errors)
     b.close()
 srv.shutdown()

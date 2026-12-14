@@ -1,16 +1,23 @@
 // チェーンの画面: モジュールを縦に積む。開いたモジュールは「主つまみ → XYパッド → 詳細」
 // 一度に開くのは1つだけ(ゴチャつかないように)
-import { KINDS, TYPES, ADD_MENU, makeModule, paramDef, toUnit, fromUnit, fmtVal, summary, tapeAuto } from './lib/chain.js';
+import { KINDS, TYPES, ADD_MENU, makeModule, paramDef, toUnit, fromUnit, fmtVal, summary, tapeAuto, BUILTIN_RECIPES, recipeChain, newSeed } from './lib/chain.js';
+import { kiteOrder } from './lib/dsp/struct.js';
+import { getSetting, putSetting } from './lib/db.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TOP = { pitch: ['mode'], reverse: ['mode'], cut: ['mode'], tape: ['tape'] }; // 開いてすぐ見せる切り替え
-const C = { chain: [], open: null, level: {}, onChange: null, takes: () => [], extra: null };
+const C = { chain: [], open: null, level: {}, onChange: null, takes: () => [], extra: null, pieces: () => 0, onKite: null, tossed: null, mine: [] };
 
 export function initChainUI(deps) {
   C.onChange = deps.onChange;
   C.takes = deps.takes;
-  C.extra = deps.extra || null; // 構成「切る」の投げ直しなど、モジュールごとの追加ボタン
+  C.extra = kiteExtra; // 構成「切る」: 投げた結果と、投げ直し・戻す
+  C.pieces = deps.pieces || (() => 0);
+  C.onKite = deps.onKite || null;
+  $('c-kite').onclick = kite;
+  $('c-recipe').onclick = () => { if ($('c-sheet').hidden) openRecipes(); else $('c-sheet').hidden = true; };
+  $('c-sheet').addEventListener('click', onSheet);
   $('c-add').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-k]');
     if (!b) return;
@@ -32,7 +39,7 @@ export function initChainUI(deps) {
   bindList();
 }
 
-export function setChain(chain) { C.chain = chain || []; C.open = null; $('c-menu').hidden = true; draw(); }
+export function setChain(chain) { C.chain = chain || []; C.open = null; $('c-menu').hidden = true; $('c-sheet').hidden = true; draw(); }
 export const getChain = () => C.chain;
 
 function add(type) {
@@ -135,7 +142,7 @@ function details(m) {
     }
     const v = cur(m, q), auto = q.auto && m.params[q.key] == null;
     h += '<label class="drow"><span class="dl">' + esc(q.label) + '</span><span class="dv">' + (auto ? '自動 ' : '') + esc(fmtVal(q, v)) + '</span>' +
-      (q.auto && !auto ? '<button class="dreset" data-r="' + q.key + '" aria-label="' + esc(q.label) + 'を自動に戻す">↺</button>' : '') +
+      (q.auto ? '<button class="dreset" data-r="' + q.key + '" aria-label="' + esc(q.label) + 'を自動に戻す"' + (auto ? ' hidden' : '') + '>↺</button>' : '') +
       '<input type="range" min="0" max="1000" step="1" value="' + Math.round(toUnit(q, v) * 1000) + '" data-p="' + q.key + '" aria-label="' + esc(q.label) + '"></label>';
   }
   return h + '</div>';
@@ -189,6 +196,12 @@ function bindList() {
       if (suppressClick) { suppressClick = false; return; }
       C.open = C.open === m.id ? null : m.id; draw(); return;
     }
+    const kb = e.target.closest('button[data-kite]');
+    if (kb) {
+      if (kb.dataset.kite === 'throw') toss(m);
+      else if (m.prevSeed != null) { m.seed = m.prevSeed; m.prevSeed = null; C.tossed = m.id; draw(); changed('param'); }
+      return;
+    }
     const lvl = e.target.closest('.lvl');
     if (lvl) { const lv = C.level[m.id] || (C.level[m.id] = {}); lv[lvl.dataset.l] = !lv[lvl.dataset.l]; draw(); return; }
     const sb = e.target.closest('.seg[data-k] button');
@@ -230,6 +243,8 @@ function bindList() {
     setParam(m, q.key, fromUnit(q, Number(r.value) / 1000));
     const dv = r.parentElement.querySelector('.dv');
     if (dv) dv.textContent = fmtVal(q, m.params[q.key]);
+    const rs = r.parentElement.querySelector('.dreset');
+    if (rs) rs.hidden = false; // 個別に上書きした → 自動に戻すボタンを出す
     if (m.type === 'tape' && q.key === 'degrade') refreshDetails(m);
     if (TYPES[m.type].main === q.key) refreshKnob(m, q, true);
     drawPad(m);
@@ -367,6 +382,80 @@ document.addEventListener('pointerup', (e) => {
 }, true);
 document.addEventListener('pointercancel', (e) => { if (drag && drag.kind === 'hold' && e.pointerId === drag.id) { clearTimeout(drag.timer); drag = null; } }, true);
 document.addEventListener('pointermove', (e) => { if (drag && drag.kind === 'hold' && e.pointerId === drag.id && Math.abs(e.clientY - drag.y) > 10) { clearTimeout(drag.timer); drag = null; } }, true);
+
+// ---------- カイト ----------
+const label = (i) => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1));
+function kiteExtra(m) {
+  if (m.type !== 'cut') return '';
+  const P = m.params, n = P.useMarks && C.pieces() > 1 ? C.pieces() : Math.round(P.pieces);
+  const ord = kiteOrder(n, P, m.seed);
+  const toss = C.tossed === m.id;
+  let h = '<div class="kite-sky' + (toss ? ' toss' : '') + '" aria-label="並び: ' + ord.map((x) => label(x.i) + (x.rev ? '逆' : '')).join(' ') + '">' +
+    ord.map((x, k) => '<span class="' + (x.rev ? 'rev' : '') + '" style="--i:' + k + ';--dx:' + Math.round(Math.random() * 160 - 80) + 'px;--rot:' + Math.round(Math.random() * 720 - 360) + 'deg">' + label(x.i) + '</span>').join('') + '</div>';
+  if (P.mode === 'kite') h += '<div class="cv-b"><button class="zchip" data-kite="throw">投げ直す</button><button class="zchip" data-kite="undo"' + (m.prevSeed == null ? ' disabled' : '') + '>直前の並びに戻す</button></div>';
+  return h;
+}
+function toss(m) {
+  m.prevSeed = m.seed;
+  m.seed = newSeed();
+  C.tossed = m.id;
+  draw();
+  changed('param');
+  setTimeout(() => { if (C.tossed === m.id) C.tossed = null; }, 1200);
+}
+// 「カイト」ボタン: 切る(カイト)が無ければ足して、あれば投げ直す。そのまま鳴らす
+function kite() {
+  let m = [...C.chain].reverse().find((x) => x.type === 'cut' && x.params.mode === 'kite');
+  if (!m) {
+    m = makeModule('cut', { mode: 'kite' });
+    m.prevSeed = null;
+    C.chain.push(m);
+    C.open = m.id; C.tossed = m.id;
+    draw(); changed('struct');
+    setTimeout(() => { if (C.tossed === m.id) C.tossed = null; }, 1200);
+  } else {
+    if (!m.on) m.on = true;
+    C.open = m.id;
+    toss(m);
+  }
+  if (navigator.vibrate) navigator.vibrate([10, 40, 10]);
+  if (C.onKite) C.onKite();
+}
+
+// ---------- レシピ ----------
+async function openRecipes() {
+  try { C.mine = (await getSetting('recipes')) || []; } catch (e) { C.mine = []; }
+  const row = (r, mine) => '<div class="rc"><button class="use" data-use="' + r.id + '"><b>' + esc(r.name) + '</b><small>' +
+    esc(r.note || r.chain.map((x) => TYPES[Array.isArray(x) ? x[0] : x.type].label).join(' → ')) + '</small></button>' +
+    (mine ? '<button class="del" data-del="' + r.id + '" aria-label="' + esc(r.name) + 'を消す">✕</button>' : '') + '</div>';
+  $('c-sheet').innerHTML = '<h3>組み込み</h3>' + BUILTIN_RECIPES.map((r) => row(r, false)).join('') +
+    '<h3>自分のレシピ</h3>' + (C.mine.length ? C.mine.map((r) => row(r, true)).join('') : '<p class="muted small">まだありません</p>') +
+    '<button class="btn" data-save="1"' + (C.chain.length ? '' : ' disabled') + '>今のチェーンをレシピとして保存</button>';
+  $('c-sheet').hidden = false;
+}
+async function onSheet(e) {
+  const use = e.target.closest('button[data-use]'), del = e.target.closest('button[data-del]'), save = e.target.closest('button[data-save]');
+  if (use) {
+    const r = BUILTIN_RECIPES.concat(C.mine).find((x) => x.id === use.dataset.use);
+    if (!r) return;
+    if (C.chain.length && !confirm('今のチェーンを「' + r.name + '」に置き換えますか?')) return;
+    const list = recipeChain(r);
+    C.chain.splice(0, C.chain.length, ...list); // 同じ配列のまま
+    C.open = list.length ? list[0].id : null;
+    $('c-sheet').hidden = true;
+    draw(); changed('struct');
+  } else if (del) {
+    C.mine = C.mine.filter((x) => x.id !== del.dataset.del);
+    await putSetting('recipes', C.mine).catch(() => {});
+    openRecipes();
+  } else if (save) {
+    const name = (prompt('レシピの名前', 'レシピ ' + (C.mine.length + 1)) || '').trim().slice(0, 30);
+    if (!name) return;
+    C.mine.push({ id: 'u' + Date.now().toString(36), name, chain: JSON.parse(JSON.stringify(C.chain)) });
+    await putSetting('recipes', C.mine).catch(() => {});
+    openRecipes();
+  }
+}
 
 export const chainUIState = C;
 // テスト用: 並べ替え

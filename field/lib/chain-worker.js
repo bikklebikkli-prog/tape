@@ -71,7 +71,7 @@ async function run(job) {
       const m = mods[k], fn = FN[m.type];
       if (!fn) continue;
       const ctx = {
-        sr, rng: rng(m.seed + j * 7919), progress: step(0.05 + k * per, 0.05 + (k + 1) * per),
+        sr, rng: rng(m.seed + j * 7919), seed: m.seed + j * 7919, progress: step(0.05 + k * per, 0.05 + (k + 1) * per),
         marks, maxOut: job.maxOut, tear, index: j
       };
       const before = lenOf(planes);
