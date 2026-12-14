@@ -36,7 +36,8 @@ export function stretch(planes, P, ctx) {
   const r = ctx.rng;
   const frames = Math.ceil(outLen / H) + 3;
   for (let f = -1; f < frames; f++) { // 頭と終わりも重なりがそろうよう、前後に1枠ずつ多く
-    const inPos = Math.floor((Math.max(0, f) * H) / P.factor) - (W >> 1);
+    let inPos = Math.floor((Math.max(0, f) * H) / P.factor) - (W >> 1);
+    if (n >= W) inPos = Math.max(0, Math.min(n - W, inPos)); // 端でも窓いっぱいに音が入るように
     for (let k = 0; k < W; k++) ph[k] = r() * 2 * Math.PI; // 左右で同じ位相(広がりすぎないように)
     for (let c = 0; c < C; c++) {
       const x = planes[c];
@@ -73,9 +74,10 @@ export function grain(planes, P, ctx) {
     const t = Math.floor(r() * Math.max(1, outLen - g));
     const center = P.pos * n + (r() * 2 - 1) * P.spread * n * 0.5;
     const rate = P.pitchJit > 0 ? Math.pow(2, ((r() * 2 - 1) * P.pitchJit) / 12) : 1;
-    const src0 = Math.max(0, Math.min(n - 2 - g * rate, center - (g * rate) / 2)); // 粒が途中で切れないように
-    for (let i = 0; i < g && t + i < outLen; i++) {
-      const w = (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / g)) * amp, pos = src0 + i * rate;
+    const gg = Math.max(16, Math.min(g, Math.floor((n - 2) / rate))); // 素材より長い粒は、素材に収まる長さに
+    const src0 = Math.max(0, Math.min(n - 2 - gg * rate, center - (gg * rate) / 2)); // 粒が途中で切れないように
+    for (let i = 0; i < gg && t + i < outLen; i++) {
+      const w = (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / gg)) * amp, pos = src0 + i * rate;
       if (pos >= n - 1) break;
       const p0 = Math.floor(pos), fr = pos - p0;
       for (let c = 0; c < C; c++) { const x = planes[c]; out[c][t + i] += (fr ? x[p0] + (x[p0 + 1] - x[p0]) * fr : x[p0]) * w; }

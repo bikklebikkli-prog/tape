@@ -31,6 +31,7 @@ export function initEdit(deps) {
     onChange: chainChanged,
     takes: () => (E.takesList || []).filter((x) => !E.take || x.id !== E.take.id),
     pieces: () => (E.take ? marksIn().length + 1 : 0),
+    split: () => (E.take ? marksIn().length > 0 : false),
     onKite: () => { if (!E.playing) play(); }
   });
   $('c-fx').onclick = toggleFx;
@@ -44,7 +45,7 @@ export async function openEdit(id, over) {
   if (E.take) { stop(); cancelPreview(); await saveEdit(true); } // いじる画面から別のカセットへ移るとき
   await pending; // 直前の保存が終わってから読む(古い内容を出さない)
   const take = await getTake(id);
-  if (!take || take.status !== 'done') { D.toast('このカセットは開けません'); return; }
+  if (!take || take.status !== 'done') { D.toast('このカセットは開けません'); return false; }
   D.stopPlay();
   E.take = take;
   const ed = Object.assign({}, take.edit || {}, over || {});
@@ -65,12 +66,17 @@ export async function openEdit(id, over) {
   $('e-redo').hidden = !parent;
   $('e-redo').onclick = parent ? () => {
     const r = take.recipe;
-    openEdit(parent.id, { trim: [r.start, r.end], angle: r.angle, fadeIn: r.fadeIn, fadeOut: r.fadeOut, reverse: r.reverse, normalize: r.normalize, chain: r.chain || [] })
-      .then(() => { saveEdit(); D.toast('元のカセットに、同じ区間とチェーンを載せました'); });
+    if (!confirm('元のカセット(' + parent.code + ')の区間とチェーンを、この加工のときのものに置き換えますか?')) return;
+    // 印で切った2本目以降は、種がずれていた(断片ごとに違う結果)。同じ結果になるよう種をそろえる
+    const chain = JSON.parse(JSON.stringify(r.chain || []));
+    if (r.index) for (const m of chain) if (m.seed != null) m.seed += r.index * 7919;
+    openEdit(parent.id, { trim: [r.start, r.end], angle: r.angle, fadeIn: r.fadeIn, fadeOut: r.fadeOut, reverse: r.reverse, normalize: r.normalize, chain })
+      .then((ok) => { if (!ok) return; saveEdit(); D.toast('元のカセットに、同じ区間とチェーンを載せました'); });
   } : null;
   D.go('edit');
   drawWave();
   showBusy();
+  return true;
 }
 
 // ---------- 表示範囲(拡大)と波形 ----------
@@ -446,7 +452,11 @@ function toggleLoop() {
 export function editTick() {
   if (!E.playing || !E.take) return false;
   const p = D.player.position();
-  if (E.pvPending) return E.playing; // 計算中は、計算の進み具合を出したままにする
+  if (E.pvPending) {
+    // 計算中は進み具合を出したまま。ただし素の音を鳴らしているなら、区間の終わりで頭に戻す
+    if (!E.pv && E.playEnd && p >= sec(E.trim[1])) { D.stopPlay(); }
+    return E.playing;
+  }
   if (E.pv) {
     $('e-playhead').hidden = true;
     $('c-status').textContent = '加工後 ' + fmtSec(p) + ' / ' + fmtSec(E.playEnd) + (E.loop ? '・ループ' : '');
@@ -686,7 +696,7 @@ async function produce(kind) {
         id: r.outId, code, createdAt: base + i, mode: t.mode, sampleRate: sr, channels: t.channels,
         frames: r.frames, markers: inner, memo: ((t.memo || t.code) + ' ' + label).slice(0, 40), status: 'done',
         degrade: Math.max(t.degrade || 0, chainDegrade(chain)), worked: true, parent: t.id,
-        recipe: { start: r.start, end: r.end, angle: st.angle, fadeIn: st.fadeIn, fadeOut: st.fadeOut, reverse: st.reverse, normalize: st.normalize, chain }
+        recipe: { start: r.start, end: r.end, angle: st.angle, fadeIn: st.fadeIn, fadeOut: st.fadeOut, reverse: st.reverse, normalize: st.normalize, chain, index: i }
       };
       await putPeaks(nt.id, r.peaks);
       await putTake(nt);

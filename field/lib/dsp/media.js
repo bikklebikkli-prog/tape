@@ -1,17 +1,24 @@
 // 媒体(橙): テープ。録る側の汚れ(飽和・帯域・揺れ)と、再生する側の汚れ(ドロップアウト・ヒス・転写)を、世代の数だけ重ねる
 // 値(0〜1)は chain.js の resolve() で劣化度から埋まっている
-import { biquad, smoothNoise, planesOf, lenOf, edgeFade, concat, kernel, readAt } from './util.js';
+import { biquad, smoothNoise, planesOf, lenOf, edgeFade, kernel, readAt } from './util.js';
 
 export function tape(planes, P, ctx) {
   const gens = Math.max(1, Math.min(10, Math.round(P.gens || 1)));
-  let cur = planes;
-  const out = [];
-  for (let g = 0; g < gens; g++) {
-    cur = generation(cur, P, ctx, g, (r) => ctx.progress((g + r) / gens));
-    if (P.progressive) out.push(cur);
+  const n = lenOf(planes);
+  let cur = planes, res;
+  if (P.progressive) {
+    // 世代を並べる: 出力の上限までだけ作り、先に用意した入れ物へ順に書く(全部をためてからつながない)
+    const total = Math.min(gens * n, ctx.maxOut), need = Math.ceil(total / Math.max(1, n));
+    res = planesOf(planes.length, total);
+    for (let g = 0; g < need; g++) {
+      cur = generation(cur, P, ctx, g, (r) => ctx.progress((g + r) / need));
+      const len = Math.min(n, total - g * n);
+      for (let c = 0; c < res.length; c++) res[c].set(len === n ? cur[c] : cur[c].subarray(0, len), g * n);
+    }
+  } else {
+    for (let g = 0; g < gens; g++) cur = generation(cur, P, ctx, g, (r) => ctx.progress((g + r) / gens));
+    res = cur;
   }
-  let res = P.progressive ? concat(out, planes.length) : cur;
-  if (lenOf(res) > ctx.maxOut) res = res.map((x) => x.slice(0, ctx.maxOut));
   if (P.stop > 0) res = tapeStop(res, P.stop, ctx.sr);
   return res;
 }
@@ -113,7 +120,7 @@ function tapeStop(planes, amount, sr) {
     const y = x.slice(0, n);
     for (let i = 0; i < T; i++) {
       const u = i / T, pos = start + T * (u - u * u + u * u * u / 3);
-      y[start + i] = readAt(x, pos, K) * (1 - u * u * 0.5);
+      y[start + i] = readAt(x, pos, K) * (1 - u) * (1 - u); // 止まるときは音も消える(止まった位置で値が残らない)
     }
     return y;
   });

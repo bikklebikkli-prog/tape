@@ -5,7 +5,7 @@
 import * as T from './dsp/time.js';
 import * as M from './dsp/media.js';
 import * as S from './dsp/struct.js';
-import { rng, planesOf, lenOf } from './dsp/util.js';
+import { rng, planesOf, lenOf, resample } from './dsp/util.js';
 
 const FN = { pitch: T.pitch, stretch: T.stretch, grain: T.grain, loop: T.loop, reverse: T.reverse, curve: T.curve, tape: M.tape, cut: S.cut, layer: S.layer };
 
@@ -32,7 +32,8 @@ async function run(job) {
     try {
       const tf = await (await takes.getFileHandle(job.tear.id + '.f32')).getFile();
       const tn = Math.min(job.tear.frames, Math.floor(tf.size / (4 * job.tear.channels)), sr * 60);
-      const tp = await readRange(tf, job.tear.channels, 0, tn);
+      let tp = await readRange(tf, job.tear.channels, 0, tn);
+      if (job.tear.sampleRate && job.tear.sampleRate !== sr) tp = resample(tp, job.tear.sampleRate / sr); // 高さが変わらないように
       tear = Array.from({ length: ch }, (_, c) => tp[c % tp.length]);
     } catch (err) { tear = null; }
   }

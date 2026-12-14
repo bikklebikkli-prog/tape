@@ -139,6 +139,16 @@ check('テープ: 同じ種なら同じ結果', t1[0].every((v, i) => v === t2[0
 [y, ms] = time(() => M.tape(noise(30), pp, ctx(sd)));
 check('テープ: 30秒が数秒以内', ms < 4000, ms + 'ms');
 
+[pp, sd] = R('tape', { degrade: 30, gens: 10, progressive: true });
+y = M.tape(sine(440, 2), pp, ctx(sd, { maxOut: sr * 5 }));
+check('世代を並べる: 出力の上限で止まる(作りすぎない)', y[0].length === sr * 5, y[0].length);
+[pp, sd] = R('tape', { degrade: 10, stop: 0.5 });
+y = M.tape(sine(440, 2), pp, ctx(sd));
+check('テープストップ: 最後は0で終わる', Math.abs(y[0][y[0].length - 1]) < 1e-3 && Math.abs(y[0][y[0].length - 10]) < 1e-3, y[0][y[0].length - 1]);
+{ const nz = noise(4); const st = T.stretch(nz, P('stretch', { factor: 3, win: 1 }), ctx()); const head = rms(st[0], 0, sr), mid = rms(st[0], sr * 5, sr * 6);
+  check('伸縮: 頭も小さくならない(±1.5dB)', Math.abs(20 * Math.log10(head / mid)) < 1.5, (20 * Math.log10(head / mid)).toFixed(2) + 'dB'); }
+{ const g = T.grain(sine(300, 0.05), P('grain', { grain: 0.2, pitchJit: 6, density: 10, len: 1 }), ctx()); check('グラニュラー: 粒より短い素材でも数値が正常', finite(g) && g[0].length === sr); }
+
 // ---------- 構成: 切る ----------
 const rampN = (sec) => [Float32Array.from({ length: Math.round(sr * sec) }, (_, i) => i / (sr * sec))];
 [pp, sd] = R('cut', { mode: 'kite', strength: 0, drop: 0, pieces: 8, useMarks: false });

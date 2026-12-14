@@ -14,6 +14,7 @@ export function initChainUI(deps) {
   C.takes = deps.takes;
   C.extra = kiteExtra; // 構成「切る」: 投げた結果と、投げ直し・戻す
   C.pieces = deps.pieces || (() => 0);
+  C.split = deps.split || (() => false);
   C.onKite = deps.onKite || null;
   $('c-kite').onclick = kite;
   $('c-recipe').onclick = () => { if ($('c-sheet').hidden) openRecipes(); else $('c-sheet').hidden = true; };
@@ -396,11 +397,23 @@ document.addEventListener('pointermove', (e) => { if (drag && drag.kind === 'hol
 const label = (i) => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1));
 function kiteExtra(m) {
   if (m.type !== 'cut') return '';
-  const P = m.params, n = P.useMarks && C.pieces() > 1 ? C.pieces() : Math.round(P.pieces);
+  const P = m.params;
+  // 計算係と同じ規則: 前のモジュールが長さを変えると、印は使えなくなる
+  let marksOk = true;
+  for (const x of C.chain) {
+    if (x === m) break;
+    if (!x.on) continue;
+    const q = x.params;
+    const keeps = (x.type === 'tape' && !q.progressive) || x.type === 'reverse' || (x.type === 'layer' && !q.phase) ||
+      (x.type === 'pitch' && Math.abs(q.speed - 1) < 1e-4) || (x.type === 'curve' && (!q.depth || q.points.every((v) => v === 0)));
+    if (!keeps) { marksOk = false; break; }
+  }
+  const n = P.useMarks && marksOk && C.pieces() > 1 ? C.pieces() : Math.round(P.pieces);
   const ord = kiteOrder(n, P, m.seed);
   const toss = C.tossed === m.id;
   let h = '<div class="kite-sky' + (toss ? ' toss' : '') + '" aria-label="並び: ' + ord.map((x) => label(x.i) + (x.rev ? '逆' : '')).join(' ') + '">' +
     ord.map((x, k) => '<span class="' + (x.rev ? 'rev' : '') + '" style="--i:' + k + ';--dx:' + Math.round(Math.random() * 160 - 80) + 'px;--rot:' + Math.round(Math.random() * 720 - 360) + 'deg">' + label(x.i) + '</span>').join('') + '</div>';
+  if (C.split()) h += '<p class="muted small">「印のところで切る」では、断片ごとに投げ直した並びになります</p>';
   if (P.mode === 'kite') h += '<div class="cv-b"><button class="zchip" data-kite="throw">投げ直す</button><button class="zchip" data-kite="undo"' + (m.prevSeed == null ? ' disabled' : '') + '>直前の並びに戻す</button></div>';
   return h;
 }
@@ -433,13 +446,14 @@ function kite() {
 
 // ---------- レシピ ----------
 async function openRecipes() {
-  try { C.mine = (await getSetting('recipes')) || []; } catch (e) { C.mine = []; }
+  try { C.mine = (await getSetting('recipes')) || []; C.mineOk = true; } catch (e) { C.mine = []; C.mineOk = false; }
   const row = (r, mine) => '<div class="rc"><button class="use" data-use="' + r.id + '"><b>' + esc(r.name) + '</b><small>' +
     esc(r.note || r.chain.map((x) => TYPES[Array.isArray(x) ? x[0] : x.type].label).join(' → ')) + '</small></button>' +
-    (mine ? '<button class="del" data-del="' + r.id + '" aria-label="' + esc(r.name) + 'を消す">✕</button>' : '') + '</div>';
+    (mine && C.mineOk ? '<button class="del" data-del="' + r.id + '" aria-label="' + esc(r.name) + 'を消す">✕</button>' : '') + '</div>';
   $('c-sheet').innerHTML = '<h3>組み込み</h3>' + BUILTIN_RECIPES.map((r) => row(r, false)).join('') +
     '<h3>自分のレシピ</h3>' + (C.mine.length ? C.mine.map((r) => row(r, true)).join('') : '<p class="muted small">まだありません</p>') +
-    '<button class="btn" data-save="1"' + (C.chain.length ? '' : ' disabled') + '>今のチェーンをレシピとして保存</button>';
+    (C.mineOk ? '' : '<p class="muted small">自分のレシピを読めませんでした(保存は止めています)</p>') +
+    '<button class="btn" data-save="1"' + (C.chain.length && C.mineOk ? '' : ' disabled') + '>今のチェーンをレシピとして保存</button>';
   $('c-sheet').hidden = false;
 }
 async function onSheet(e) {
@@ -453,6 +467,8 @@ async function onSheet(e) {
     C.open = list.length ? list[0].id : null;
     $('c-sheet').hidden = true;
     draw(); changed('struct');
+  } else if ((del || save) && !C.mineOk) {
+    return; // 読めていないのに書くと、保存してあるレシピを消してしまう
   } else if (del) {
     C.mine = C.mine.filter((x) => x.id !== del.dataset.del);
     await putSetting('recipes', C.mine).catch(() => {});
