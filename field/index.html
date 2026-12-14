@@ -91,20 +91,42 @@
       </div>
     </header>
 
-    <div class="editor" id="e-editor" aria-label="波形。タップで再生位置、両端のつまみで使う区間">
-      <div class="wave-svg" id="e-wave"></div>
-      <div class="shade" id="e-shade-l"></div><div class="shade" id="e-shade-r"></div>
-      <div class="seglabels" id="e-segs"></div>
-      <div id="e-marks"></div>
-      <div class="cursor" id="e-cursor"></div>
-      <div class="playhead" id="e-playhead" hidden></div>
-      <div class="handle" id="e-h-l" role="slider" tabindex="0" aria-label="区間の始まり"><span></span></div>
-      <div class="handle" id="e-h-r" role="slider" tabindex="0" aria-label="区間の終わり"><span></span></div>
+    <div class="deck">
+      <div class="overview" id="e-over" aria-label="全体。タップでその辺りを表示"><div class="ov-trim" id="e-ov-trim"></div><div class="ov-view" id="e-ov-view"></div></div>
+      <div class="editor" id="e-editor" aria-label="波形。タップで再生位置、横に引くと表示を動かす">
+        <div class="wave-svg" id="e-wave"></div>
+        <div class="shade" id="e-shade-l"></div><div class="shade" id="e-shade-r"></div>
+        <div class="seglabels" id="e-segs"></div>
+        <div id="e-marks"></div>
+        <div class="cursor" id="e-cursor"></div>
+        <div class="playhead" id="e-playhead" hidden></div>
+        <div class="edge-line" id="e-line-l"></div><div class="edge-line" id="e-line-r"></div>
+      </div>
+      <div class="tabs-row" id="e-tabs" aria-label="区間のつまみ。この帯のどこを引いても近い方が動く。下に引くほど細かく動く">
+        <div class="htab l" id="e-h-l" role="slider" tabindex="0" aria-label="区間の始まり">始</div>
+        <div class="htab r" id="e-h-r" role="slider" tabindex="0" aria-label="区間の終わり">終</div>
+      </div>
     </div>
     <div class="range mono" id="e-range" aria-live="polite"></div>
 
-    <div class="row3">
+    <div class="zoom">
+      <button class="zchip" id="e-z-all">全体</button>
+      <button class="zchip" id="e-z-fit">区間に寄る</button>
+      <button class="zchip sq" id="e-z-out" aria-label="縮小">－</button>
+      <button class="zchip sq" id="e-z-in" aria-label="拡大">＋</button>
+    </div>
+    <div class="fine">
+      <div class="seg pick" id="e-pick"><button data-p="0" class="on" aria-pressed="true">始まり</button><button data-p="1" aria-pressed="false">終わり</button></div>
+      <button class="nudge" data-d="-0.1" aria-label="0.1秒戻す">«</button>
+      <button class="nudge" data-d="-0.01" aria-label="0.01秒戻す">‹</button>
+      <button class="nudge" data-d="0.01" aria-label="0.01秒進める">›</button>
+      <button class="nudge" data-d="0.1" aria-label="0.1秒進める">»</button>
+      <button class="nudge here" id="e-here" aria-label="再生位置に合わせる">ここ</button>
+    </div>
+
+    <div class="row4">
       <button class="btn" id="e-play">再生</button>
+      <button class="btn toggle-btn" id="e-loop" aria-pressed="false">ループ</button>
       <button class="btn grease" id="e-addmark">印を足す</button>
       <button class="btn" id="e-delmark" disabled>印を消す</button>
     </div>
@@ -137,10 +159,67 @@
   <!-- 渡す -->
   <section class="screen" id="screen-dub" data-screen="dub" hidden>
     <header class="head"><h1>渡す</h1></header>
-    <div class="card soon">
-      <b>ステップ3で作ります</b>
-      <p>MPC One G2・Lofi-12 XT(変換経由/直接)への書き出し、USBメモリやカードリーダーモードへの直接保存、ダビング表示。</p>
+
+    <div class="dubdeck" aria-hidden="true">
+      <svg viewBox="0 0 320 64" id="x-deck">
+        <rect x="4" y="6" width="120" height="52" rx="6" fill="#2B2520" stroke="#3A332C"/>
+        <rect x="16" y="14" width="96" height="12" rx="2" fill="#EDE6D6"/>
+        <g class="reel" id="x-r1"><circle cx="44" cy="42" r="9" fill="#111"/><circle cx="44" cy="42" r="3" fill="#EDE6D6"/><path d="M44 33v18M35 42h18" stroke="#EDE6D6" stroke-width="1.5"/></g>
+        <g class="reel" id="x-r2"><circle cx="84" cy="42" r="9" fill="#111"/><circle cx="84" cy="42" r="3" fill="#EDE6D6"/><path d="M84 33v18M75 42h18" stroke="#EDE6D6" stroke-width="1.5"/></g>
+        <path d="M130 32h56" stroke="#E8913A" stroke-width="2" stroke-dasharray="4 4" id="x-wire"/>
+        <path d="M182 26l8 6-8 6" fill="none" stroke="#E8913A" stroke-width="2"/>
+        <rect x="196" y="6" width="120" height="52" rx="6" fill="#2B2520" stroke="#3A332C"/>
+        <text x="256" y="30" text-anchor="middle" fill="#EDEAE3" font-size="12" font-weight="700" id="x-dest">MPC One G2</text>
+        <text x="256" y="46" text-anchor="middle" fill="#A39C91" font-size="10" id="x-fmt">44.1kHz・24bit・ステレオ</text>
+      </svg>
     </div>
+
+    <div class="card stack">
+      <div class="card-head"><b>1. カセットを選ぶ</b><span class="muted small" id="x-count">0本</span></div>
+      <div class="row-chips">
+        <button class="zchip" id="x-all">すべて</button>
+        <button class="zchip" id="x-worked">加工済みだけ</button>
+        <button class="zchip" id="x-none">選ばない</button>
+      </div>
+      <div class="picklist" id="x-list"></div>
+      <p class="muted small center" id="x-empty" hidden>棚にカセットがありません</p>
+    </div>
+
+    <div class="card stack">
+      <div class="card-head"><b>2. 渡す機材</b></div>
+      <div class="presets" id="x-presets">
+        <button class="preset" data-p="mpc"><b>MPC One G2</b><small>そのまま使う</small></button>
+        <button class="preset" data-p="lofiConv"><b>Lofi-12 XT</b><small>本体で変換</small></button>
+        <button class="preset" data-p="lofiDirect"><b>Lofi-12 XT</b><small>直接入れる</small></button>
+      </div>
+      <div class="opt" id="x-o-rate"><span>サンプリング</span><div class="seg" id="x-rate"></div></div>
+      <div class="opt" id="x-o-bits"><span>ビット</span><div class="seg" id="x-bits"></div></div>
+      <div class="opt" id="x-o-ch"><span>チャンネル</span><div class="seg" id="x-ch"></div></div>
+      <div class="opt"><span>大きすぎる音は下げる</span><button class="toggle" id="x-tame" aria-pressed="true">オン</button></div>
+      <p class="muted small" id="x-note"></p>
+    </div>
+
+    <div class="card stack warn" id="x-warn" hidden>
+      <b id="x-warn-t"></b>
+      <div class="opt"><span>長いもの</span><div class="seg" id="x-long"><button data-v="cut">頭だけ渡す</button><button data-v="skip">外す</button></div></div>
+      <button class="zchip" id="x-to-mpc">MPC に回す</button>
+    </div>
+
+    <div class="card stack">
+      <div class="card-head"><b>3. 書き出し先</b></div>
+      <div class="mono small path" id="x-path">まだ選んでいません</div>
+      <p class="muted small" id="x-pathnote"></p>
+      <button class="btn" id="x-pick">フォルダを選ぶ</button>
+    </div>
+
+    <button class="btn main" id="x-go" disabled>ダビングする</button>
+    <button class="btn" id="x-share">共有で渡す(ほかのアプリへ)</button>
+    <div class="progress" id="x-prog" hidden><div id="x-bar"></div></div>
+    <p class="muted small center" id="x-status" aria-live="polite"></p>
+    <button class="btn danger" id="x-cancel" hidden>やめる</button>
+    <button class="btn main" id="x-share-now" hidden>共有シートを開く</button>
+    <div class="results" id="x-results"></div>
+    <a id="x-dl" hidden></a>
   </section>
 
   <nav class="tabs">

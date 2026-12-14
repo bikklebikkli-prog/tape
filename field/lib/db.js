@@ -1,7 +1,8 @@
 // 素材の情報(名前・長さ・印・メモなど)と波形の概略を IndexedDB に保存する。音そのものは OPFS(store.js)
 // v2: 波形の概略を別の入れ物(peaks)に分け、一覧を軽くした
+// v3: 設定(書き出しのプリセットや書き出し先のフォルダ)を入れる settings を足した
 const DB_NAME = 'tape-field';
-const DB_VER = 2;
+const DB_VER = 3;
 let dbp = null;
 
 function open() {
@@ -12,6 +13,7 @@ function open() {
       const db = r.result;
       if (!db.objectStoreNames.contains('takes')) db.createObjectStore('takes', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('peaks')) db.createObjectStore('peaks', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings');
       if (ev.oldVersion === 1) {
         // v1 では概略を素材の情報の中に持っていたので、移し替える
         const t = r.transaction;
@@ -32,7 +34,7 @@ function open() {
     };
     r.onsuccess = () => {
       const db = r.result;
-      db.onversionchange = () => { db.close(); dbp = null; };
+      db.onversionchange = () => { db.close(); dbp = null; try { self.dispatchEvent(new Event('field-db-old')); } catch (e) { /* 画面の外 */ } };
       db.onclose = () => { dbp = null; };
       res(db);
     };
@@ -75,3 +77,7 @@ export const getPeaks = (id) => tx(['peaks'], 'readonly', (t) => req(t.objectSto
 export const deleteTake = (id) => tx(['takes', 'peaks'], 'readwrite', (t) => Promise.all([
   req(t.objectStore('takes').delete(id)), req(t.objectStore('peaks').delete(id))
 ]));
+
+// 設定(フォルダの扱いはそのまま保存できる)
+export const getSetting = (key) => tx(['settings'], 'readonly', (t) => req(t.objectStore('settings').get(key)));
+export const putSetting = (key, value) => tx(['settings'], 'readwrite', (t) => req(t.objectStore('settings').put(value, key)));

@@ -6,6 +6,7 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+[hidden] { display: none !important; }
 body { font: 15px/1.5 system-ui, "Noto Sans JP", sans-serif; overscroll-behavior: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
 .mono { font-family: ui-monospace, "IBM Plex Mono", monospace; }
@@ -98,7 +99,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .title-input { width: 100%; font: inherit; font-size: 17px; font-weight: 700; color: var(--text); background: transparent; border: 0; border-bottom: 1px dashed var(--line); padding: 4px 0; }
 .title-input:focus { outline: none; border-bottom-color: var(--accent); }
-.editor { position: relative; height: 128px; border-radius: 8px; background: var(--tape); overflow: hidden; touch-action: none; user-select: none; }
+/* 波形の台。画面の端から離して、端からのスワイプ(戻る操作)と重ならないようにする */
+.deck { margin: 0; padding: 8px 32px 0; border-radius: 12px; background: #1C1A17; border: 1px solid var(--line); }
+.overview { position: relative; height: 10px; border-radius: 3px; background: #2B2520; margin-bottom: 6px; overflow: hidden; }
+.ov-trim { position: absolute; top: 0; bottom: 0; background: rgba(232,145,58,.45); }
+.ov-view { position: absolute; top: 0; bottom: 0; border: 1.5px solid #EDEAE3; border-radius: 3px; box-sizing: border-box; }
+.editor { position: relative; height: 112px; border-radius: 8px; background: var(--tape); overflow: hidden; touch-action: none; user-select: none; }
 .wave-svg, .wave-svg svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .shade { position: absolute; top: 0; bottom: 0; background: rgba(10,10,9,.62); pointer-events: none; }
 #e-shade-l { left: 0; } #e-shade-r { right: 0; }
@@ -106,11 +112,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .editor .mk.sel { box-shadow: 0 0 0 3px rgba(242,208,75,.45); }
 .cursor { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #EDEAE3; opacity: .85; pointer-events: none; }
 .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
-.handle { position: absolute; top: 0; bottom: 0; width: 36px; margin-left: -18px; display: flex; justify-content: center; cursor: ew-resize; touch-action: none; }
-.handle span { width: 4px; height: 100%; background: var(--accent); border-radius: 2px; position: relative; }
-.handle span::after { content: ""; position: absolute; left: -8px; top: 50%; width: 20px; height: 28px; margin-top: -14px; border-radius: 6px; background: var(--accent); }
-.handle:focus-visible span { box-shadow: 0 0 0 3px #fff; }
-.seglabels span { position: absolute; top: 4px; transform: translateX(-50%); font: 700 11px ui-monospace, monospace; color: #EDE6D6; background: rgba(0,0,0,.35); border-radius: 4px; padding: 0 4px; pointer-events: none; }
+.edge-line { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: var(--accent); pointer-events: none; }
+.tabs-row { position: relative; height: 48px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.htab { position: absolute; top: 4px; width: 40px; height: 36px; margin-left: -20px; border-radius: 0 0 10px 10px; background: var(--accent); color: #111110; font: 700 13px system-ui, sans-serif; display: flex; align-items: center; justify-content: center; }
+.htab.l { border-radius: 0 0 10px 4px; } .htab.r { border-radius: 0 0 4px 10px; }
+.htab.active { box-shadow: 0 0 0 3px #EDEAE3; }
+.htab:focus-visible { outline: 3px solid #fff; }
+.zoom { display: flex; gap: 6px; justify-content: center; }
+.zchip { min-height: 40px; padding: 0 12px; border-radius: 20px; border: 1px solid var(--line); background: transparent; color: var(--soft); font-size: 12px; }
+.zchip.sq { min-width: 44px; font-size: 16px; }
+.zchip:disabled { opacity: .4; }
+.fine { display: flex; gap: 4px; align-items: stretch; }
+.fine .pick button { min-width: 56px; }
+.nudge { flex: 1; min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--card2); font: 700 16px system-ui, sans-serif; color: var(--text); }
+.nudge.here { font-size: 12px; flex: 1.3; }
+.row4 { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr; gap: 6px; }
+.toggle-btn.on { background: #2A1E12; border: 2px solid var(--accent); color: var(--accent); }
 .range { font-size: 12px; color: var(--soft); text-align: center; }
 .row3 { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; }
 .row2 { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
@@ -133,6 +150,41 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .seg button, .toggle { min-height: 44px; min-width: 48px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: transparent; font-size: 12px; color: var(--soft); }
 .seg button.on, .toggle.on { background: var(--accent); border-color: var(--accent); color: #111110; font-weight: 700; }
 .center { text-align: center; margin: 0; }
+
+/* 渡す */
+.dubdeck svg { width: 100%; height: auto; display: block; }
+.reel { transform-box: fill-box; transform-origin: center; }
+.dubbing .reel { animation: spin 1.2s linear infinite; }
+.dubbing #x-wire { animation: dash .6s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes dash { to { stroke-dashoffset: -8; } }
+@media (prefers-reduced-motion: reduce) { .dubbing .reel, .dubbing #x-wire { animation: none; } }
+.row-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.picklist { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; overscroll-behavior: contain; }
+.pick-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: transparent; text-align: left; color: var(--text); width: 100%; }
+.pick-row .box { width: 22px; height: 22px; border-radius: 5px; border: 2px solid var(--soft); flex: none; display: flex; align-items: center; justify-content: center; }
+.pick-row[aria-checked="true"] { border-color: var(--accent); background: #2A1E12; }
+.pick-row[aria-checked="true"] .box { background: var(--accent); border-color: var(--accent); }
+.pick-row[aria-checked="true"] .box::after { content: ""; width: 10px; height: 6px; border-left: 2.5px solid #111; border-bottom: 2.5px solid #111; transform: rotate(-45deg) translate(1px, -1px); }
+.pick-row .info { flex: 1; min-width: 0; }
+.pick-row .info b { display: block; font: 700 12px ui-monospace, monospace; }
+.pick-row .info span { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-row .len { font: 12px ui-monospace, monospace; color: var(--soft); }
+.pick-row .len.over { color: #F29A8A; }
+.presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.preset { min-height: 64px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; }
+.preset b { font-size: 12px; } .preset small { font-size: 11px; color: var(--muted); }
+.preset.on { border: 2px solid var(--accent); background: #2A1E12; } .preset.on small { color: var(--accent); }
+.seg button:disabled { opacity: .35; }
+.warn { border: 1px solid #8A4A3A; }
+.warn b { color: #F29A8A; font-size: 13px; }
+.path { word-break: break-all; color: var(--text); background: #1C1A17; padding: 8px; border-radius: 8px; }
+.progress { height: 8px; border-radius: 4px; background: #2B2520; overflow: hidden; }
+.progress div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.results { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.results .ok { color: var(--soft); } .results .ng { color: #F29A8A; }
+.results a.dl { display: block; padding: 10px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; }
+.results .mono { font: 12px ui-monospace, monospace; }
 
 .toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: #2E2B27; color: var(--text); border: 1px solid var(--line); padding: 10px 14px; border-radius: 10px; font-size: 13px; max-width: 90%; opacity: 0; pointer-events: none; transition: opacity .2s; }
 .toast.show { opacity: 1; }

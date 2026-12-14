@@ -5,8 +5,9 @@ import { putTake, getTake, listTakes, deleteTake, putPeaks, getPeaks } from './l
 import { getTakeFile, peaksFromFile, deleteTakeFile, listTakeFiles, deleteFileNamed } from './lib/store.js';
 import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
 import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob } from './edit.js';
+import { initDub, openDub, dubState, resolveDest, fileName } from './dub.js';
 
-export const VERSION = 'field-0.3.1';
+export const VERSION = 'field-0.4.0';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();
@@ -64,6 +65,7 @@ function go(name) {
     if (on) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
   });
   if (name === 'shelf') { if (saved) saved.then(renderShelf, renderShelf); else renderShelf(); }
+  if (name === 'dub') { const open = () => openDub().catch((e) => toast('一覧を読めません: ' + errText(e))); if (saved) saved.then(open, open); else open(); }
 }
 document.querySelectorAll('.tab').forEach((t) => { t.onclick = () => go(t.dataset.go); });
 
@@ -114,6 +116,7 @@ function setRecUi(on) {
 
 async function startRec() {
   if (S.phase !== 'idle') return;
+  if (dubState.running) { toast('ダビング中は録音できません(終わるか、やめるを押してから)'); return; }
   S.phase = 'starting';
   const sess = { cancel: false, note: '', marks: [], take: null, release: null };
   S.session = sess;
@@ -477,8 +480,10 @@ function watchUpdates(reg) {
 }
 
 // ---------- 起動 ----------
+window.addEventListener('field-db-old', () => toast('新しい版が開かれました。この画面を閉じて開き直してください', 8000));
 initEdit({ toast, errText, go, stopPlay, playTake, player, kick, showNextCode, isBusy: () => S.phase !== 'idle',
   refreshShelf: () => { if (screen === 'shelf') renderShelf(); } });
+initDub({ toast, errText, isBusy: () => S.phase !== 'idle' });
 $('ver').textContent = VERSION;
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(watchUpdates).catch(() => {});
 if (navigator.storage && navigator.storage.persisted) {
@@ -488,4 +493,4 @@ housekeeping().catch((e) => toast('起動時の点検に失敗: ' + errText(e)))
 kick();
 
 // 自動テスト用
-window.__field = { S, recorder, player, listTakes, getTake, getPeaks, VERSION, editState, openEdit, renderJob };
+window.__field = { S, recorder, player, listTakes, getTake, getPeaks, VERSION, editState, openEdit, renderJob, dubState, resolveDest, fileName };

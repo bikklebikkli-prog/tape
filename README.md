@@ -7,6 +7,8 @@
 - `tests/` … 自動テスト
   - `node tests/unit.mjs`(WAV・名前・オフライン用一覧)
   - `python3 tests/field_test.py .`(録音・棚・再生・復元・移し替え。ヘッドレス Chrome + 仮想マイク)
+  - `python3 tests/edit_test.py .`(いじる画面のつまみ・拡大・微調整・ループ再生)
+  - `python3 tests/export_test.py .`(渡す: MPC / Lofi 変換経由 / Lofi 直接、変換の正しさ、長さ制限、共有、中止)
   - `python3 tests/long_test.py .`(10分の素材でメモリを使いすぎないか)
   - `python3 tests/render_test.py .`(切る・いじる: 角度・フェード・リバース・ノーマライズ・印で分割を1サンプル単位で確認)
   - `python3 tests/probe_test.py probe`(試験ページ)

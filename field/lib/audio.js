@@ -5,6 +5,7 @@ let ctx = null;
 let ready = null;
 let idleTimer = 0;
 let busy = false; // 録音中は止めない
+let looping = false; // ループ再生中も止めない
 
 // 決まった時間で終わらない待ちを、時間切れで打ち切る
 export function withTimeout(promise, ms, message) {
@@ -29,7 +30,7 @@ export async function getCtx() {
 // 使い終わったら少し待って音声の出力を止める(電池のため)
 export function idleCtx() {
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => { if (ctx && !busy && ctx.state === 'running') ctx.suspend().catch(() => {}); }, 3000);
+  idleTimer = setTimeout(() => { if (ctx && !busy && !looping && ctx.state === 'running') ctx.suspend().catch(() => {}); }, 3000);
 }
 
 export const MODES = {
@@ -135,6 +136,7 @@ export class Player {
     this.el.preload = 'auto';
     this.url = null;
     this.onEnd = null;
+    this.loop = null; this.loopToken = 0;
     this.el.onended = () => { this.release(); if (this.onEnd) this.onEnd(); };
   }
   async playFile(file, { sampleRate, channels }, from = 0) {
@@ -150,9 +152,51 @@ export class Player {
     try { await this.el.play(); } catch (e) { this.release(); throw e; }
     return frames;
   }
-  position() { return this.url ? this.el.currentTime : 0; }
-  playing() { return !!this.url && !this.el.paused; }
-  stop() { if (this.url) { this.el.pause(); this.release(); } }
+  // 区間をつなぎ目なしでループする(区間を丸ごとメモリに読むので、長さは呼ぶ側で制限する)
+  // s, e はフレーム、from は秒(全体の中の位置)
+  async playLoop(file, { sampleRate, channels }, s, e, from) {
+    this.stop();
+    const token = ++this.loopToken;
+    const raw = new Float32Array(await file.slice(s * 4 * channels, e * 4 * channels).arrayBuffer());
+    const c = await getCtx();
+    if (token !== this.loopToken) return false;
+    const frames = Math.floor(raw.length / channels);
+    if (frames < 2) throw new Error('区間が短すぎます');
+    const buf = c.createBuffer(channels, frames, sampleRate);
+    for (let ch = 0; ch < channels; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < frames; i++) d[i] = raw[i * channels + ch];
+    }
+    const src = c.createBufferSource();
+    src.buffer = buf; src.loop = true;
+    src.connect(c.destination);
+    const dur = frames / sampleRate;
+    const off = Math.max(0, Math.min(dur - 0.001, from - s / sampleRate));
+    looping = true;
+    src.start(0, off);
+    this.loop = { src, c, t0: c.currentTime, off, dur, base: s / sampleRate };
+    return true;
+  }
+  position() {
+    if (this.loop) {
+      // 出力の遅れ(スピーカーやイヤホンに届くまで)を引いて、聞こえている位置にする
+      const L = this.loop, lat = (L.c.outputLatency || 0) + (L.c.baseLatency || 0);
+      if (L.c.currentTime - L.t0 < lat) return L.base + L.off; // 鳴り始める前
+      const t = L.c.currentTime - L.t0 + L.off - lat;
+      return L.base + (((t % L.dur) + L.dur) % L.dur);
+    }
+    return this.url ? this.el.currentTime : 0;
+  }
+  playing() { return !!this.loop || (!!this.url && !this.el.paused); }
+  stop() {
+    this.loopToken++;
+    if (this.loop) {
+      try { this.loop.src.stop(); } catch (e) { /* 止まり済み */ }
+      this.loop.src.disconnect();
+      this.loop = null; looping = false; idleCtx();
+    }
+    if (this.url) { this.el.pause(); this.release(); }
+  }
   release() {
     if (this.url) { URL.revokeObjectURL(this.url); this.url = null; }
     this.el.removeAttribute('src');

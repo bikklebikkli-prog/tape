@@ -42,9 +42,9 @@ with sync_playwright() as p:
     old = page.evaluate("window.__field.getTake('old1')")
     oldpk = page.evaluate("window.__field.getPeaks('old1').then(a => Array.from(a))")
     check('v1 のデータを v2 に移し替え', old and 'peaks' not in old and oldpk == [1, 2, 3], (old, oldpk))
-    page.evaluate("indexedDB.open('tape-field', 2)")  # 開いたまま
+    page.evaluate("indexedDB.open('tape-field', 3)")  # 開いたまま
     # 移し替え確認用の古い素材は、ファイルが無いので片付ける
-    page.evaluate('''() => new Promise((res) => { const r = indexedDB.open('tape-field', 2); r.onsuccess = () => {
+    page.evaluate('''() => new Promise((res) => { const r = indexedDB.open('tape-field', 3); r.onsuccess = () => {
       const t = r.result.transaction(['takes', 'peaks'], 'readwrite'); t.objectStore('takes').delete('old1'); t.objectStore('peaks').delete('old1'); t.oncomplete = res; }; })''')
     code0 = page.text_content('#rec-code')
     check('次の名前が表示される', code0.endswith('_001'), code0)

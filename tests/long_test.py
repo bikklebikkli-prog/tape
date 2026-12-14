@@ -28,7 +28,7 @@ with sync_playwright() as p:
       const sec = new Float32Array(48000); for (let i = 0; i < sec.length; i++) sec[i] = 0.3 * Math.sin(i * 0.05);
       for (let s = 0; s < min * 60; s++) await w.write(sec);
       await w.close();
-      await new Promise((res, rej) => { const o = indexedDB.open('tape-field', 2); o.onsuccess = () => {
+      await new Promise((res, rej) => { const o = indexedDB.open('tape-field', 3); o.onsuccess = () => {
         const t = o.result.transaction('takes', 'readwrite');
         t.objectStore('takes').put({ id: 'frlong', code: 'FR_20261214_900', createdAt: Date.now(), mode: 'mat', sampleRate: 48000, channels: 1, frames: 0, markers: [], memo: '', status: 'recording', degrade: 0, worked: false });
         t.oncomplete = res; t.onerror = () => rej(t.error); }; });
