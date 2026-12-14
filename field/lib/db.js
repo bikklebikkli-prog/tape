@@ -58,6 +58,15 @@ export const putTake = (take) => tx(['takes'], 'readwrite', (t) => {
   delete v.peaks;
   return req(t.objectStore('takes').put(v));
 });
+// 読んで書き直すのを1つの取引で行う(消された素材を書き戻さない)。fn が false を返したら書かない
+export const updateTake = (id, fn) => tx(['takes'], 'readwrite', async (t) => {
+  const s = t.objectStore('takes');
+  const cur = await req(s.get(id));
+  if (!cur || fn(cur) === false) return null;
+  delete cur.peaks;
+  await req(s.put(cur));
+  return cur;
+});
 export const getTake = (id) => tx(['takes'], 'readonly', (t) => req(t.objectStore('takes').get(id)));
 export const listTakes = () => tx(['takes'], 'readonly', (t) => req(t.objectStore('takes').getAll()))
   .then((all) => all.sort((a, b) => b.createdAt - a.createdAt));

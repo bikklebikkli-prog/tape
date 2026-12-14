@@ -1,10 +1,10 @@
 // FIELD のオフライン用。版ごとに1つのキャッシュを持ち、画面も JS も同じ版をそろえて出す。
 // 入れ替えは画面側の「更新」ボタン(録音中は不可)で行う。CACHE は main.js の VERSION と同じ値にする(テストで確認)
-const CACHE = 'field-0.2.1';
+const CACHE = 'field-0.3.1';
 const FILES = [
-  './', 'index.html', 'style.css', 'main.js', 'manifest.webmanifest',
+  './', 'index.html', 'style.css', 'main.js', 'edit.js', 'manifest.webmanifest',
   'lib/audio.js', 'lib/db.js', 'lib/store.js', 'lib/names.js', 'lib/wav.js',
-  'lib/rec-worklet.js', 'lib/rec-worker.js',
+  'lib/rec-worklet.js', 'lib/rec-worker.js', 'lib/render.js', 'lib/render-worker.js',
   'icons/icon-192.png', 'icons/icon-512.png'
 ];
 

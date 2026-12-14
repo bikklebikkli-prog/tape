@@ -137,7 +137,7 @@ export class Player {
     this.onEnd = null;
     this.el.onended = () => { this.release(); if (this.onEnd) this.onEnd(); };
   }
-  async playFile(file, { sampleRate, channels }) {
+  async playFile(file, { sampleRate, channels }, from = 0) {
     this.stop();
     // WAV は 4GB までなので、それを超える分は試聴しない(48kHz モノで約6時間)
     const maxFrames = Math.floor((0xFFFFFFFF - 44) / (4 * channels));
@@ -146,6 +146,7 @@ export class Player {
     wavHeader(new DataView(head), { sampleRate, channels, bits: 32, frames });
     this.url = URL.createObjectURL(new Blob([head, file.slice(0, frames * 4 * channels)], { type: 'audio/wav' }));
     this.el.src = this.url;
+    if (from > 0) this.el.currentTime = from; // 読み込み後にこの位置から始まる
     try { await this.el.play(); } catch (e) { this.release(); throw e; }
     return frames;
   }

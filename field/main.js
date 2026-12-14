@@ -2,10 +2,11 @@
 import { Recorder, Player, primeCtx } from './lib/audio.js';
 const CANCELLED = '__cancelled__';
 import { putTake, getTake, listTakes, deleteTake, putPeaks, getPeaks } from './lib/db.js';
-import { getTakeFile, peaksFromFile, deleteTakeFile, listTakeFiles } from './lib/store.js';
+import { getTakeFile, peaksFromFile, deleteTakeFile, listTakeFiles, deleteFileNamed } from './lib/store.js';
 import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
+import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob } from './edit.js';
 
-export const VERSION = 'field-0.2.1';
+export const VERSION = 'field-0.3.1';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();
@@ -49,14 +50,20 @@ function acquireLock(name) {
 }
 
 // ---------- 画面の切り替え ----------
+let screen = 'rec';
 function go(name) {
+  // いじる画面を離れるときは保存を待ってから棚を描く(メモや印が棚に出るように)
+  const saved = screen === 'edit' && name !== 'edit' ? leaveEdit() : null;
+  screen = name;
+  const tabOf = name === 'edit' ? 'shelf' : name; // 切る・いじる画面は「いじる」タブの中
   document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.dataset.screen !== name; });
+  window.scrollTo(0, 0);
   document.querySelectorAll('.tab').forEach((t) => {
-    const on = t.dataset.go === name;
+    const on = t.dataset.go === tabOf;
     t.classList.toggle('on', on);
     if (on) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
   });
-  if (name === 'shelf') renderShelf();
+  if (name === 'shelf') { if (saved) saved.then(renderShelf, renderShelf); else renderShelf(); }
 }
 document.querySelectorAll('.tab').forEach((t) => { t.onclick = () => go(t.dataset.go); });
 
@@ -292,14 +299,14 @@ function tick(now) {
   if (now - lastSlow > 250) {
     lastSlow = now;
     if (rec) { $('rec-time').textContent = fmtTime(recorder.elapsed()); if (S.session.marks.length) renderMarks(); }
-    if (S.detail && player.playing()) $('d-prog').style.width = Math.min(100, (player.position() / (S.detail.frames / S.detail.sampleRate)) * 100) + '%';
   }
+  const editing = editTick();
   const db = 20 * Math.log10(S.level || 1e-6);
   const target = rec ? Math.max(-48, Math.min(42, -48 + ((db + 40) / 43) * 88)) : -48;
   S.needle += (target - S.needle) * 0.18;
   needle.style.transform = 'rotate(' + S.needle.toFixed(1) + 'deg)';
   S.level *= 0.9;
-  if (S.phase !== 'idle' || player.playing() || S.needle > -47.6) requestAnimationFrame(tick);
+  if (S.phase !== 'idle' || player.playing() || editing || S.needle > -47.6) requestAnimationFrame(tick);
   else ticking = false;
 }
 recorder.onLevel = (lv) => { S.level = Math.max(S.level, lv.rms * 1.4); };
@@ -340,7 +347,7 @@ async function renderShelf() {
     '<span class="meta">' + fmtStamp(t.createdAt) + (t.mode === 'phone' ? '・端末の色' : '') + (t.markers.length ? '・印 ' + t.markers.length : '') + (t.recovered ? '・復元' : '') + '</span></button>'
   ).join('');
   $('shelf-empty').hidden = takes.length > 0;
-  box.querySelectorAll('.tapebtn').forEach((b) => { b.onclick = () => openDetail(b.dataset.id); });
+  box.querySelectorAll('.tapebtn').forEach((b) => { b.onclick = () => openEdit(b.dataset.id); });
 }
 document.querySelectorAll('.fchip').forEach((c) => {
   c.onclick = () => {
@@ -350,34 +357,16 @@ document.querySelectorAll('.fchip').forEach((c) => {
   };
 });
 
-// ---------- 詳細と試聴 ----------
-// 波形は 400 列に間引いて 1 本の線で描く(長い録音でも軽い)
-function waveSvg(take, peaks) {
-  const cols = 400;
-  const n = peaks.length;
-  let d = '';
-  if (n) {
-    for (let x = 0; x < cols; x++) {
-      const a = Math.floor((x / cols) * n), b = Math.max(a + 1, Math.floor(((x + 1) / cols) * n));
-      let m = 0;
-      for (let i = a; i < b && i < n; i++) if (peaks[i] > m) m = peaks[i];
-      const h = Math.max(0.5, (m / 255) * 30);
-      d += 'M' + x + ' ' + (32 - h).toFixed(1) + 'V' + (32 + h).toFixed(1);
-    }
-  }
-  const marks = (take.markers || []).map((f) => '<rect x="' + ((f / Math.max(1, take.frames)) * cols).toFixed(1) + '" y="0" width="2.5" height="64" fill="#F2D04B"/>').join('');
-  return '<svg viewBox="0 0 ' + cols + ' 64" preserveAspectRatio="none" aria-hidden="true"><path d="' + d + '" stroke="#9A8064" stroke-width="1"/>' + marks + '</svg>';
-}
-
+// ---------- 再生 ----------
 let playToken = 0;
-async function playTake(take, onEnd) {
+async function playTake(take, onEnd, from = 0) {
   const my = ++playToken;
   try {
     const file = await getTakeFile(take.id);
     if (!file) throw new Error('録音データが見つかりません');
     if (my !== playToken) return false;
     player.onEnd = onEnd;
-    await player.playFile(file, take);
+    await player.playFile(file, take, from);
     if (my !== playToken) { player.stop(); return false; }
     kick();
     return true;
@@ -390,65 +379,6 @@ function stopPlay() {
   playToken++; player.stop();
   if (S.phase === 'idle' && $('rec-status').textContent.startsWith('再生中')) setStatus(S.armed ? 'PLAY を押すと録音開始' : '待機中', false);
 }
-
-async function openDetail(id) {
-  const take = await getTake(id);
-  if (!take) return;
-  S.detail = take;
-  $('d-code').textContent = take.code;
-  $('d-meta').textContent = fmtStamp(take.createdAt) + '・' + fmtLen(take.frames / take.sampleRate) + '・' +
-    (take.mode === 'phone' ? '端末の色' : '素材') + '・' + (take.channels === 2 ? 'ステレオ' : 'モノ') + '・印 ' + take.markers.length +
-    (take.recovered ? '・復元' : '');
-  $('d-wave').innerHTML = waveSvg(take, await getPeaks(id));
-  $('d-memo').value = take.memo || '';
-  $('d-prog').style.width = '0';
-  $('d-play').textContent = '試聴';
-  if (!$('detail').open) $('detail').showModal();
-}
-$('d-play').onclick = async () => {
-  const t = S.detail;
-  if (!t) return;
-  if (S.phase !== 'idle') { toast('録音中は試聴できません(音が録り込まれるため)'); return; }
-  if (player.playing()) { stopPlay(); $('d-play').textContent = '試聴'; return; }
-  $('d-play').textContent = '止める';
-  const ok = await playTake(t, () => { $('d-play').textContent = '試聴'; $('d-prog').style.width = '100%'; });
-  if (!ok && S.detail === t) $('d-play').textContent = '試聴';
-};
-$('d-memo').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.target.blur(); } });
-let memoTimer = 0;
-$('d-memo').addEventListener('input', () => { clearTimeout(memoTimer); memoTimer = setTimeout(saveMemo, 500); });
-async function saveMemo() {
-  const t = S.detail;
-  if (!t) return;
-  const memo = $('d-memo').value.trim();
-  if (memo === (t.memo || '')) return;
-  t.memo = memo;
-  try {
-    const cur = await getTake(t.id);
-    if (cur) { cur.memo = memo; await putTake(cur); }
-  } catch (e) { toast('メモを保存できません: ' + errText(e)); }
-}
-$('d-del').onclick = async () => {
-  const t = S.detail;
-  if (!t) return;
-  if (!confirm(t.code + ' を消しますか?元に戻せません。')) return;
-  stopPlay();
-  try {
-    await deleteTake(t.id);     // 情報を先に消す(ファイルが残っても次の掃除で片付く)
-    await deleteTakeFile(t.id);
-    S.detail = null;
-    $('detail').close();
-    toast(t.code + ' を消しました');
-    showNextCode();
-  } catch (e) { toast('消せませんでした: ' + errText(e)); }
-};
-$('detail').addEventListener('close', async () => {
-  clearTimeout(memoTimer);
-  await saveMemo();
-  stopPlay();
-  S.detail = null;
-  renderShelf();
-});
 
 // ---------- 途中で止まった録音の復元と、迷子ファイルの掃除 ----------
 async function restoreOne(id) {
@@ -477,7 +407,19 @@ async function housekeeping() {
   // 迷子ファイル(情報のない録音データ)。中身があれば消さずに復元し、空のものだけ消す。
   // 消す前に情報を確かめ直し、録音の鍵が空いているときだけ触る
   const known = new Set(takes.map((t) => t.id + '.f32'));
-  for (const name of await listTakeFiles()) {
+  const names = await listTakeFiles();
+  // 切り出し中(別の画面)は、書きかけ・未登録のファイルに触らない
+  const sweep = async () => {
+    for (const n of names.filter((x) => x.endsWith('.part'))) await deleteFileNamed(n).catch(() => {});
+    await strays(names, known);
+  };
+  try {
+    if (navigator.locks) await navigator.locks.request('field-render', { ifAvailable: true }, (lock) => (lock ? sweep() : null));
+    else await sweep();
+  } catch (e) { /* 次回 */ }
+}
+async function strays(names, known) {
+  for (const name of names) {
     if (known.has(name) || !name.endsWith('.f32')) continue;
     const id = name.slice(0, -4);
     const handle = async (lock) => {
@@ -535,6 +477,8 @@ function watchUpdates(reg) {
 }
 
 // ---------- 起動 ----------
+initEdit({ toast, errText, go, stopPlay, playTake, player, kick, showNextCode, isBusy: () => S.phase !== 'idle',
+  refreshShelf: () => { if (screen === 'shelf') renderShelf(); } });
 $('ver').textContent = VERSION;
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(watchUpdates).catch(() => {});
 if (navigator.storage && navigator.storage.persisted) {
@@ -544,4 +488,4 @@ housekeeping().catch((e) => toast('起動時の点検に失敗: ' + errText(e)))
 kick();
 
 // 自動テスト用
-window.__field = { S, recorder, player, listTakes, getTake, getPeaks, VERSION };
+window.__field = { S, recorder, player, listTakes, getTake, getPeaks, VERSION, editState, openEdit, renderJob };

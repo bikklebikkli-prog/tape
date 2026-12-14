@@ -79,6 +79,61 @@
     <div class="foot"><button class="btn small-btn" id="update" hidden>更新して再起動</button><p class="muted small" id="persist"></p><p class="ver mono" id="ver"></p></div>
   </section>
 
+
+  <!-- 切る・いじる -->
+  <section class="screen" id="screen-edit" data-screen="edit" hidden>
+    <header class="head left">
+      <button class="icon-btn back" id="e-back" aria-label="棚に戻る"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <div class="grow">
+        <label class="sr" for="e-memo">メモ</label>
+        <input id="e-memo" class="title-input" maxlength="40" placeholder="メモ(例:漁港の朝・クレーン)" autocomplete="off" enterkeyhint="done">
+        <div class="mono muted small" id="e-meta"></div>
+      </div>
+    </header>
+
+    <div class="editor" id="e-editor" aria-label="波形。タップで再生位置、両端のつまみで使う区間">
+      <div class="wave-svg" id="e-wave"></div>
+      <div class="shade" id="e-shade-l"></div><div class="shade" id="e-shade-r"></div>
+      <div class="seglabels" id="e-segs"></div>
+      <div id="e-marks"></div>
+      <div class="cursor" id="e-cursor"></div>
+      <div class="playhead" id="e-playhead" hidden></div>
+      <div class="handle" id="e-h-l" role="slider" tabindex="0" aria-label="区間の始まり"><span></span></div>
+      <div class="handle" id="e-h-r" role="slider" tabindex="0" aria-label="区間の終わり"><span></span></div>
+    </div>
+    <div class="range mono" id="e-range" aria-live="polite"></div>
+
+    <div class="row3">
+      <button class="btn" id="e-play">再生</button>
+      <button class="btn grease" id="e-addmark">印を足す</button>
+      <button class="btn" id="e-delmark" disabled>印を消す</button>
+    </div>
+
+    <div class="card stack">
+      <div class="card-head"><b>切る角度</b><span class="muted small">斜めに切るほど、つなぎ目が柔らかい</span></div>
+      <div class="angles" id="e-angles">
+        <button class="angle" data-a="90" aria-pressed="false"><svg viewBox="0 0 40 26" aria-hidden="true"><rect y="5" width="40" height="16" fill="#4A3A2C"/><line x1="20" y1="0" x2="20" y2="26" stroke="#EDEAE3" stroke-width="2"/></svg><b>90°</b><small>ブツッ</small></button>
+        <button class="angle" data-a="60" aria-pressed="false"><svg viewBox="0 0 40 26" aria-hidden="true"><rect y="5" width="40" height="16" fill="#4A3A2C"/><line x1="13" y1="26" x2="27" y2="0" stroke="#EDEAE3" stroke-width="2"/></svg><b>60°</b><small>約10ms</small></button>
+        <button class="angle on" data-a="45" aria-pressed="true"><svg viewBox="0 0 40 26" aria-hidden="true"><rect y="5" width="40" height="16" fill="#4A3A2C"/><line x1="7" y1="26" x2="33" y2="0" stroke="#EDEAE3" stroke-width="2"/></svg><b>45°</b><small>約20ms・標準</small></button>
+      </div>
+    </div>
+
+    <div class="card stack">
+      <div class="card-head"><b>下ごしらえ</b><span class="muted small">元のカセットはそのまま残る</span></div>
+      <div class="opt"><span>フェードイン</span><div class="seg" id="e-fin" data-k="fadeIn"><button data-v="0">なし</button><button data-v="0.1">0.1秒</button><button data-v="0.5">0.5秒</button><button data-v="2">2秒</button></div></div>
+      <div class="opt"><span>フェードアウト</span><div class="seg" id="e-fout" data-k="fadeOut"><button data-v="0">なし</button><button data-v="0.1">0.1秒</button><button data-v="0.5">0.5秒</button><button data-v="2">2秒</button></div></div>
+      <div class="opt"><span>リバース</span><button class="toggle" id="e-rev" aria-pressed="false">オフ</button></div>
+      <div class="opt"><span>ノーマライズ</span><button class="toggle" id="e-norm" aria-pressed="false">オフ</button></div>
+    </div>
+
+    <div class="row2 even">
+      <button class="btn main" id="e-make">この区間で作る</button>
+      <button class="btn" id="e-split">印のところで切る</button>
+    </div>
+    <p class="muted small center" id="e-busy" aria-live="polite"></p>
+    <button class="btn danger" id="e-del">このカセットを消す</button>
+  </section>
+
   <!-- 渡す -->
   <section class="screen" id="screen-dub" data-screen="dub" hidden>
     <header class="head"><h1>渡す</h1></header>
@@ -95,24 +150,7 @@
   </nav>
 </div>
 
-<dialog id="detail">
-  <form method="dialog" class="sheet">
-    <div class="sheet-head">
-      <div>
-        <div class="mono strong" id="d-code"></div>
-        <div class="muted small" id="d-meta"></div>
-      </div>
-      <button class="icon-btn" value="close" aria-label="閉じる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-    </div>
-    <div class="wave" id="d-wave"></div>
-    <div class="progress"><div id="d-prog"></div></div>
-    <label class="field">メモ<input id="d-memo" maxlength="40" placeholder="例:漁港の朝・クレーン" autocomplete="off"></label>
-    <div class="row2">
-      <button type="button" class="btn" id="d-play">試聴</button>
-      <button type="button" class="btn danger" id="d-del">消す</button>
-    </div>
-  </form>
-</dialog>
+
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="main.js"></script>

@@ -45,6 +45,10 @@ export async function deleteTakeFile(id) {
   catch (e) { if (e.name !== 'NotFoundError') throw e; }
 }
 
+export async function deleteFileNamed(name) {
+  try { await (await dir()).removeEntry(name); } catch (e) { if (e.name !== 'NotFoundError') throw e; }
+}
+
 export async function listTakeFiles() {
   const names = [];
   for await (const [name] of (await dir()).entries()) names.push(name);
