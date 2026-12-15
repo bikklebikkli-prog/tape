@@ -1,6 +1,6 @@
 // 時間(青)のモジュール。どれも (planes, 値, ctx) → planes
 // ctx: { sr, rng, progress(0〜1), marks(区間の中の印の位置), maxOut(出力の上限フレーム) }
-import { resample, resampleVar, wsola, fft, planesOf, lenOf, edgeFade, concat, readAt, kernel } from './util.js';
+import { resample, resampleVar, wsola, fft, planesOf, lenOf, edgeFade, concat, readAt, kernel, mapOf } from './util.js';
 
 // ピッチと速度。テープ風は速度と音程が一緒に変わる。独立は別々に変える
 export function pitch(planes, P, ctx) {
@@ -84,6 +84,7 @@ export function stretch(planes, P, ctx) {
   }
   const res = out.map((y) => y.slice(0, outLen));
   edgeFade(res, Math.round(sr * 0.01));
+  if (ctx.step) ctx.map = mapOf(outLen, ctx.step, (o) => Math.min(n - 1, o / P.factor));
   return res;
 }
 
@@ -92,6 +93,7 @@ export function grain(planes, P, ctx) {
   const { sr } = ctx, n = lenOf(planes), C = planes.length, r = ctx.rng;
   const outLen = Math.min(Math.round(P.len * sr), ctx.maxOut);
   const out = planesOf(C, outLen);
+  const st = ctx.step, gmap = st ? new Float32Array(Math.ceil(outLen / st)).fill(-1) : null, gstart = st ? new Float32Array(gmap.length).fill(-1) : null;
   const g = Math.max(16, Math.min(n, Math.round(P.grain * sr)));
   // 重なりは最大16枚まで(それ以上は聞こえ方がほぼ変わらず、計算だけ重くなる)
   const count = Math.max(1, Math.min(Math.round(P.density * (outLen / sr)), Math.floor((outLen * 16) / g)));
@@ -103,6 +105,7 @@ export function grain(planes, P, ctx) {
     const rate = P.pitchJit > 0 ? Math.pow(2, ((r() * 2 - 1) * P.pitchJit) / 12) : 1;
     const gg = Math.max(16, Math.min(g, Math.floor((n - 2) / rate))); // 素材より長い粒は、素材に収まる長さに
     const src0 = Math.max(0, Math.min(n - 2 - gg * rate, center - (gg * rate) / 2)); // 粒が途中で切れないように
+    if (gmap) for (let j = Math.ceil(t / st); j * st < t + gg && j < gmap.length; j++) if (t >= gstart[j]) { gstart[j] = t; gmap[j] = src0 + (j * st - t) * rate; }
     for (let i = 0; i < gg && t + i < outLen; i++) {
       const w = (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / gg)) * amp, pos = src0 + i * rate;
       if (pos >= n - 1) break;
@@ -112,6 +115,7 @@ export function grain(planes, P, ctx) {
     if ((k & 255) === 0) ctx.progress(k / count);
   }
   edgeFade(out, Math.round(sr * 0.01));
+  if (gmap) ctx.map = gmap;
   return out;
 }
 
@@ -139,17 +143,19 @@ export function loop(planes, P, ctx) {
     }
   }
   const reps = Math.max(1, Math.min(Math.round(P.repeats), Math.floor(ctx.maxOut / Lc)));
+  if (ctx.step) ctx.map = mapOf(reps * Lc, ctx.step, (o) => s + (o % Lc));
   return concat(Array.from({ length: reps }, () => cyc), C);
 }
 
 // リバース。全体、または区間ごと(印、なければ等分)
 export function reverse(planes, P, ctx) {
   const n = lenOf(planes);
-  if (P.mode === 'all') return planes.map((x) => x.slice().reverse());
+  if (P.mode === 'all') { if (ctx.step) ctx.map = mapOf(n, ctx.step, (o) => n - 1 - o); return planes.map((x) => x.slice().reverse()); }
   let cuts = P.useMarks && ctx.marks && ctx.marks.length ? ctx.marks.filter((m) => m > 0 && m < n) : [];
   if (!cuts.length) cuts = Array.from({ length: Math.max(1, Math.round(P.pieces) - 1) }, (_, i) => Math.round(((i + 1) * n) / Math.round(P.pieces)));
   const b = [0].concat(cuts, [n]);
   const f = Math.round(ctx.sr * 0.004);
+  if (ctx.step) ctx.map = mapOf(n, ctx.step, (o) => { let k = 0; while (k < b.length - 2 && o >= b[k + 1]) k++; return b[k + 1] - 1 - (o - b[k]); });
   return planes.map((x) => {
     const y = new Float32Array(n);
     for (let k = 0; k < b.length - 1; k++) {
@@ -174,7 +180,9 @@ export function curve(planes, P, ctx) {
     const v = (pts[i] || 0) * (1 - f) + (pts[Math.min(m - 1, i + 1)] || 0) * f;
     return Math.pow(2, Math.max(-2, Math.min(2, v)) * P.depth);
   };
-  const out = resampleVar(planes, at, ctx.maxOut, ctx.progress);
+  const rec = ctx.step ? [] : null;
+  const out = resampleVar(planes, at, ctx.maxOut, ctx.progress, rec, ctx.step);
+  if (rec) ctx.map = Float32Array.from(rec);
   edgeFade(out, Math.round(ctx.sr * 0.005));
   return out;
 }

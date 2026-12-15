@@ -1,6 +1,6 @@
 // 媒体(橙): テープ。録る側の汚れ(飽和・帯域・揺れ)と、再生する側の汚れ(ドロップアウト・ヒス・転写)を、世代の数だけ重ねる
 // 値(0〜1)は chain.js の resolve() で劣化度から埋まっている
-import { biquad, filterArr, smoothNoise, planesOf, lenOf, edgeFade, kernel, readAt } from './util.js';
+import { biquad, filterArr, smoothNoise, planesOf, lenOf, edgeFade, kernel, readAt, mapOf } from './util.js';
 
 // 速い tanh(誤差は小さく、音の違いは聞き分けられない程度)
 const tanh = (x) => (x > 3 ? 1 : x < -3 ? -1 : (x * (27 + x * x)) / (27 + 9 * x * x));
@@ -28,6 +28,7 @@ export function tape(planes, P, ctx) {
     for (let g = 0; g < gens; g++) cur = generation(cur, P, ctx, g, (r) => ctx.progress((g + r) / gens));
     res = cur;
   }
+  if (P.progressive && ctx.step) ctx.map = mapOf(lenOf(res), ctx.step, (o) => o % n); // 世代ごとに頭から
   if (P.stop > 0) res = tapeStop(res, P.stop, ctx.sr);
   return res;
 }

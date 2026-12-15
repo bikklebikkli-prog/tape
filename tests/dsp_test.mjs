@@ -198,6 +198,19 @@ check('ずれるループ: 指定の長さ(10秒)', y[0].length === sr * 10 && f
   y2 = S.layer(imp, pp, ctx(sd));
   check('重ねる(4層・最大): くり返されない', echo(y2, 0.1, 1.2) < 0.3, echo(y2, 0.1, 1.2).toFixed(3)); }
 
+// ---------- 時刻の対応表(加工後の音が、元のどこか) ----------
+{ const st = 480, base = sine(300, 4), n = base[0].length, inR = (m) => Array.from(m).every((v) => v === -1 || (v >= 0 && v < n));
+  let c1 = ctx(1, { step: st }); let z = T.stretch(base, P('stretch', { factor: 4 }), c1);
+  check('対応表: 伸縮は ゆっくり進む', c1.map && c1.map.length === Math.ceil(z[0].length / st) && Math.abs(c1.map[c1.map.length - 1] - (z[0].length - st) / 4) < st, c1.map && c1.map[c1.map.length - 1]);
+  c1 = ctx(1, { step: st }); z = T.loop(base, P('loop', { len: 0.5, repeats: 4, start: 0.5 }), c1);
+  check('対応表: ループは同じ所を行き来', inR(c1.map) && Math.max(...c1.map) - Math.min(...c1.map) < sr * 0.5 + st);
+  c1 = ctx(1, { step: st }); T.reverse(base, P('reverse', { mode: 'all' }), c1);
+  check('対応表: リバースは後ろから', c1.map[0] === n - 1);
+  c1 = ctx(1, { step: st, seed: 5 }); z = S.cut(base, P('cut', { mode: 'kite', strength: 1, pieces: 8, useMarks: false, tears: 2 }), c1);
+  check('対応表: カットアップは長さが合い、引き裂きは -1', c1.map.length >= Math.floor(z[0].length / st) - 2 && Array.from(c1.map).includes(-1) && inR(c1.map), c1.map.length + ' / ' + Math.ceil(z[0].length / st));
+  c1 = ctx(1, { step: st }); z = T.grain(base, P('grain', { pos: 0.5, spread: 0.2 }), c1);
+  check('対応表: グラニュラーは位置の周り', inR(c1.map) && Array.from(c1.map).filter((v) => v >= 0).every((v) => Math.abs(v - n / 2) < n * 0.25)); }
+
 export { sine, noise, ctx, rms, freq, peak, finite, P, check, time };
 if (process.argv[2] !== 'lib') {
   if (globalThis.__more) await globalThis.__more();

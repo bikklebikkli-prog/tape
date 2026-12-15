@@ -13,11 +13,11 @@ const FN = { pitch: T.pitch, stretch: T.stretch, grain: T.grain, loop: T.loop, r
 const CACHE_MAX = 96 * 1024 * 1024; // バイト(スマホのメモリを使いすぎない)
 let cache = []; // { key, planes, marks, bytes }
 const bytesOf = (planes) => planes.reduce((a, x) => a + x.byteLength, 0);
-function remember(key, planes, marks) {
+function remember(key, planes, marks, pos) {
   const b = bytesOf(planes);
   if (b > CACHE_MAX / 2) return;
   cache = cache.filter((c) => c.key !== key);
-  cache.push({ key, planes, marks, bytes: b });
+  cache.push({ key, planes, marks, pos, bytes: b });
   let total = cache.reduce((a, c) => a + c.bytes, 0);
   while (total > CACHE_MAX && cache.length) total -= cache.shift().bytes; // 古いものから捨てる
 }
@@ -66,7 +66,7 @@ async function run(job, send) {
   const nOut = job.outputs.length;
   for (let j = 0; j < nOut; j++) {
     const o = job.outputs[j];
-    const step = (a, b) => (r) => send({ type: 'progress', ratio: (j + a + (b - a) * Math.max(0, Math.min(1, r))) / nOut });
+    const prog = (a, b) => (r) => send({ type: 'progress', ratio: (j + a + (b - a) * Math.max(0, Math.min(1, r))) / nOut });
     let s = Math.max(0, Math.min(total, o.start)), en = Math.max(s, Math.min(total, o.end));
     if (en - s > job.maxIn) en = s + job.maxIn;
     // 90°: 切り口をゼロクロスへ(端では寄せない)
@@ -99,6 +99,21 @@ async function run(job, send) {
       if (PREFIX_SAFE[m.type] && nx && nx.type === 'loop' && !nx.params.start) return Math.min(job.maxOut, Math.round(nx.params.len * sr) + Math.round(nx.params.xf * sr) + 2 * sr);
       return job.maxOut;
     });
+    // 時刻の対応表(0.01秒ごとに、元の素材のどのフレームか)。再生中の位置を元の波形に出すため
+    const step = Math.round(sr / 100), n0 = lenOf(planes);
+    let pos = new Float32Array(Math.ceil(n0 / step));
+    for (let q = 0; q < pos.length; q++) pos[q] = job.pre.reverse ? en - 1 - q * step : s + q * step;
+    const follow = (local, nIn, nOut) => {
+      const m = local || new Float32Array(Math.ceil(nOut / step)).map((_, q) => (q * step * nIn) / Math.max(1, nOut));
+      const np = new Float32Array(m.length);
+      for (let q = 0; q < m.length; q++) {
+        const v = m[q];
+        if (v < 0) { np[q] = -1; continue; }
+        const u = v / step, a = Math.floor(u), f = u - a, pa = pos[Math.min(pos.length - 1, a)], pb = pos[Math.min(pos.length - 1, a + 1)];
+        np[q] = pa < 0 || pb < 0 ? pa : pa + (pb - pa) * f;
+      }
+      pos = np;
+    };
     let marks = (o.marks || []).map((x) => x - s); // 印が使えるのは、長さが変わるまで
     if (job.pre.reverse) marks = marks.map((x) => lenOf(planes) - x).reverse();
     // 覚えている段のうち、いちばん後ろから始める
@@ -106,21 +121,23 @@ async function run(job, send) {
     let k0 = 0;
     if (useCache) for (let k = mods.length - 1; k >= 0; k--) {
       const c = recall(keyOf(k));
-      if (c) { planes = c.planes; marks = c.marks; k0 = k + 1; break; }
+      if (c) { planes = c.planes; marks = c.marks; pos = c.pos; k0 = k + 1; break; }
     }
     for (let k = k0; k < mods.length; k++) {
       const m = mods[k], fn = FN[m.type];
       if (!fn) continue;
       const ctx = {
-        sr, rng: rng(m.seed + j * 7919), seed: m.seed + j * 7919, progress: step(0.05 + k * per, 0.05 + (k + 1) * per),
+        sr, step, rng: rng(m.seed + j * 7919), seed: m.seed + j * 7919, progress: prog(0.05 + k * per, 0.05 + (k + 1) * per),
         marks, maxOut: caps[k], tear, index: j
       };
       const before = lenOf(planes);
       planes = fn(planes, m.params, ctx);
+      follow(ctx.map, before, lenOf(planes));
       if (lenOf(planes) !== before || m.type === 'cut') marks = [];
       else if (m.type === 'reverse' && m.params.mode === 'all') marks = marks.map((x) => before - x).reverse();
       if (lenOf(planes) > job.maxOut) planes = planes.map((x) => x.slice(0, job.maxOut));
-      if (useCache) remember(keyOf(k), planes, marks);
+      if (pos.length > Math.ceil(lenOf(planes) / step)) pos = pos.slice(0, Math.ceil(lenOf(planes) / step));
+      if (useCache) remember(keyOf(k), planes, marks, pos);
       if (!lenOf(planes)) break;
     }
     // 覚えた結果を仕上げで書き換えないよう、写してから仕上げる
@@ -159,7 +176,7 @@ async function run(job, send) {
       h.flush();
     } finally { h.close(); }
     if (tmp.endsWith('.part')) await fh.move(o.outId + '.f32');
-    results.push({ outId: o.outId, frames: n, start: s, end: en, peaks, peak });
+    results.push({ outId: o.outId, frames: n, start: s, end: en, peaks, peak, tmap: pos, tstep: step });
     send({ type: 'progress', ratio: (j + 1) / nOut });
   }
   send({ type: 'done', results });

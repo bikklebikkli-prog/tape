@@ -1,5 +1,5 @@
 // 構成(紫): 切る(カットアップ・カイト・引き裂き)と、重ねる
-import { rng, resample, biquad, smoothNoise, planesOf, lenOf, edgeFade, concat, slicePlanes } from './util.js';
+import { rng, resample, biquad, smoothNoise, planesOf, lenOf, edgeFade, concat, slicePlanes, mapOf } from './util.js';
 import { stretch, pitch } from './time.js';
 
 // ---------- 切る ----------
@@ -28,8 +28,9 @@ export function cut(planes, P, ctx) {
   b = [0].concat(b, [n]);
   const N = b.length - 1;
   const f = Math.round(sr * 0.003);
-  const pieces = [];
+  const pieces = [], segs = []; // segs: 並んだ断片の [入力の始まり, 終わり, 逆向きか]
   for (const it of kiteOrder(N, P, ctx.seed != null ? ctx.seed : 1).filter((x) => !x.drop)) {
+    segs.push([b[it.i], b[it.i + 1], it.rev]);
     let p = slicePlanes(planes, b[it.i], b[it.i + 1]);
     if (it.rev) p = p.map((x) => x.reverse());
     edgeFade(p, f);
@@ -37,6 +38,19 @@ export function cut(planes, P, ctx) {
   }
   let out = concat(pieces, C);
   ctx.progress(0.5);
+  // 対応表: 断片ごとに、入力のどこか(逆向きなら後ろから)
+  let tm = null;
+  if (ctx.step) {
+    const st = ctx.step;
+    tm = new Float32Array(Math.ceil(lenOf(out) / st));
+    let O = 0, k = 0;
+    for (let j = 0; j < tm.length; j++) {
+      const o = j * st;
+      while (k < segs.length - 1 && o >= O + (segs[k][1] - segs[k][0])) { O += segs[k][1] - segs[k][0]; k++; }
+      const [a, e, rv] = segs[k];
+      tm[j] = rv ? e - 1 - (o - O) : a + (o - O);
+    }
+  }
   // 引き裂き: 別素材(なければこの素材)の激しい断片を、クロスフェードなしで差し込む
   const src = ctx.tear || planes;
   for (let k = 0; k < Math.round(P.tears || 0); k++) {
@@ -51,6 +65,11 @@ export function cut(planes, P, ctx) {
     const frag = Array.from({ length: C }, (_, c) => src[c % src.length].slice(best, best + len));
     const at = Math.floor(r() * lenOf(out));
     out = concat([slicePlanes(out, 0, at), frag, slicePlanes(out, at, lenOf(out))], C);
+    if (tm) { // 差し込んだ別素材は「素材の外」(-1)
+      const j0 = Math.floor(at / ctx.step), add = Math.round(len / ctx.step), z = new Float32Array(tm.length + add);
+      z.set(tm.subarray(0, j0)); z.fill(-1, j0, j0 + add); z.set(tm.subarray(j0), j0 + add);
+      tm = z;
+    }
   }
   // 急な無音
   const m = lenOf(out);
@@ -64,6 +83,7 @@ export function cut(planes, P, ctx) {
     for (const x of out) for (let i = at; i < Math.min(m, at + len); i++) x[i] = Math.tanh(x[i] * g);
   }
   ctx.progress(1);
+  if (tm) ctx.map = tm;
   return lenOf(out) > ctx.maxOut ? out.map((x) => x.slice(0, ctx.maxOut)) : out;
 }
 
@@ -110,6 +130,7 @@ export function layer(planes, P, ctx) {
     g2 += gain * gain;
     ctx.progress((k + 1) / L);
   }
+  if (P.phase && ctx.step) ctx.map = mapOf(outLen, ctx.step, (o) => o % n); // いちばん上の層の位置
   const norm = 1 / Math.sqrt(Math.max(1, g2));
   for (const x of out) for (let i = 0; i < outLen; i++) x[i] *= norm;
   return out;

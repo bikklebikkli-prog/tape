@@ -292,6 +292,8 @@ let playSeq = 0;
 async function play() {
   if (E.playing) {
     const f = nowFrame();
+    // 加工後の音を止めたときは、加工後の時刻を覚えておく(続きからそのまま鳴らすため)
+    E.resumePv = E.pv && PV.key ? { key: PV.key, t: D.player.position(), cursor: f } : null;
     stop();
     E.cursor = f;
     drawAll();
@@ -311,6 +313,9 @@ async function startPlay(fromFrame) {
   const t = E.take;
   if (!t) return;
   if (useFx()) {
+    const rp = E.resumePv;
+    E.resumePv = null;
+    if (fromFrame == null && rp && rp.key === pvKey() && rp.cursor === E.cursor && PV.frames) return startPreview(rp.t / (PV.frames / t.sampleRate)); // 一時停止したところから
     const cov = Math.max(1, Math.min(E.trim[1] - E.trim[0], CHAIN_MAX_IN * t.sampleRate)); // 加工がかかる長さ
     const f = fromFrame != null ? fromFrame : E.cursor, rel = (f - E.trim[0]) / cov;
     return startPreview(rel >= 0 && rel < 1 ? rel : 0);
@@ -348,6 +353,11 @@ function srcPos() { return E.playing && !E.pv ? Math.round(D.player.position() *
 function nowFrame() {
   const p = srcPos();
   if (p != null) return Math.max(E.trim[0], Math.min(E.trim[1] - 1, p));
+  // 加工後の音: 対応表があれば、いま鳴っている音の元の位置
+  if (E.pv && PV.tmap) {
+    const q = Math.floor((D.player.position() * E.take.sampleRate) / PV.tstep), f = PV.tmap[q];
+    if (f >= 0) return Math.max(E.trim[0], Math.min(E.trim[1] - 1, Math.round(f)));
+  }
   const cov = Math.min(E.trim[1] - E.trim[0], CHAIN_MAX_IN * E.take.sampleRate);
   return E.trim[0] + Math.round(relPos() * cov);
 }
@@ -439,6 +449,7 @@ async function ensurePreview() {
     const file = await (await dir.getFileHandle(name + '.f32')).getFile();
     if (PV.wkey !== key) return false;
     PV.file = file; PV.frames = r.frames; PV.key = key; PV.name = name;
+    PV.tmap = r.tmap || null; PV.tstep = r.tstep || 480; // 加工後の時刻 → 元の素材の位置
     chainStatus('加工後 ' + fmtSec(r.frames / sr) + (r.peak > 1 ? '・大きすぎ(作るときにノーマライズを)' : ''));
     sweepPreview(name);
     return true;
@@ -551,11 +562,16 @@ export function editTick() {
     return E.playing;
   }
   if (E.pv) {
-    $('e-playhead').hidden = true;
+    // 加工後の音が、元の素材のどこから来ているか(カットアップやグラニュラーでは跳ぶ)
+    const q = Math.floor((p * E.take.sampleRate) / (PV.tstep || 480)), f = PV.tmap && q >= 0 && q < PV.tmap.length ? PV.tmap[q] : -1;
+    $('e-playhead').classList.add('fx');
+    $('e-playhead').hidden = !(f >= 0 && inView(f));
+    if (f >= 0) $('e-playhead').style.left = pct(f);
     $('c-status').textContent = '加工後 ' + fmtSec(p) + ' / ' + fmtSec(E.playEnd) + (E.loop ? '・ループ' : '');
     return E.playing; // 終わりは再生側が知らせる
   }
   const f = p * E.take.sampleRate;
+  $('e-playhead').classList.remove('fx');
   $('e-playhead').hidden = !inView(f);
   $('e-playhead').style.left = pct(f);
   if (p >= sec(E.trim[1]) && E.loopKind !== 'seamless') { // 終わりのつまみを動かしても、いまの終わりで判定

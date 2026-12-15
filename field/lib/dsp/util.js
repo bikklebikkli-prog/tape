@@ -26,6 +26,13 @@ export function smoothNoise(r, sr, rate) {
   };
 }
 
+// 時刻の対応表: 出力の step フレームごとに「入力のどのフレームの音か」(-1 = 素材の外の音)
+// 再生中の位置を元の波形の上に出すために使う(計算はほとんどかからない)
+export function mapOf(nOut, step, f) {
+  const m = new Float32Array(Math.ceil(nOut / step));
+  for (let j = 0; j < m.length; j++) m[j] = f(j * step);
+  return m;
+}
 export const planesOf = (ch, n) => Array.from({ length: ch }, () => new Float32Array(n));
 export const lenOf = (planes) => (planes.length ? planes[0].length : 0);
 
@@ -77,7 +84,7 @@ export function resample(planes, rate, progress, maxOut = Infinity) {
 }
 
 // 速さを変えながら読む。rateAt(入力の位置) が速さ。maxOut を超えたら打ち切る
-export function resampleVar(planes, rateAt, maxOut, progress) {
+export function resampleVar(planes, rateAt, maxOut, progress, rec, step) {
   const n = lenOf(planes), C = planes.length;
   // 先に長さだけ数える(読まないので速い)。ちょうどの大きさで作って、無駄に大きく取らない
   let cnt = 0;
@@ -87,6 +94,7 @@ export function resampleVar(planes, rateAt, maxOut, progress) {
   while (pos < n && j < cnt) {
     if ((j & 127) === 0) { rate = Math.max(0.01, rateAt(pos)); K = kernel(Math.min(1, 1 / rate)); }
     for (let c = 0; c < C; c++) out[c][j] = readAt(planes[c], pos, K);
+    if (rec && j % step === 0) rec.push(pos);
     j++; pos += rate;
     if (progress && (j & 32767) === 0) progress(Math.min(1, pos / n));
   }
