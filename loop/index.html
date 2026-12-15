@@ -17,7 +17,7 @@
       <a class="key back" id="b-field" href="../field/#shelf" aria-label="FIELD の棚に戻る">‹ FIELD</a>
       <button class="key rec" id="b-rec" aria-label="録音(タップで開始、長押しで止める)"><span class="dot"></span><span class="ring"></span>REC</button>
       <div class="flip lcd" id="b-time" aria-label="録音の経過時間"><span>0</span><span>0</span><i>:</i><span>0</span><span>0</span></div>
-      <span class="hint-bar">吸は押しているあいだだけ ・ ツマミとフェーダーはダブルタップで戻る ・ ラベル長押しで素材とテープ</span>
+      <span class="spacer"></span>
       <button class="key" id="b-menu" aria-label="メニュー(セッション・設定)">メニュー</button>
     </header>
     <div class="decks" id="decks"></div>
@@ -56,7 +56,7 @@
   <div class="sheet wide" id="sess" hidden role="dialog" aria-label="セッション"></div>
 
   <!-- はじめのタップ(音を出すには一度触る必要がある) -->
-  <div class="cover" id="start"><div><b>LOOP</b><p>4本のテープループ</p><button class="key main" id="start-go">タップして始める</button><p class="hint">4本のテープを卓で混ぜる(TNK のやり方)<br>速さ・劣化のツマミは上下か左右に引く / フェーダーで音量<br>吸＝押しているあいだ、ほかの3本をそのループに重ね録り<br>REC はタップで開始、長押しで止める → FIELD の棚へ</p><p class="muted" id="start-note"></p></div></div>
+  <div class="cover" id="start"><div><b>LOOP</b><p>4本のテープループ</p><button class="key main" id="start-go">タップして始める</button><p class="hint">4本のテープを卓で混ぜる(TNK のやり方)<br>速さ・劣化のツマミは上下か左右に引く / フェーダーで音量<br>吸う＝押しているあいだ、ほかの3本をそのループに重ね録り<br>ツマミとフェーダーはダブルタップで元に戻る / ラベル長押しで素材とテープ<br>REC はタップで開始、長押しで止める → FIELD の棚へ</p><p class="muted" id="start-note"></p></div></div>
   <!-- 縦向きのとき -->
   <div class="rotate" aria-live="polite"><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="20" y="8" width="24" height="48" rx="4" fill="none" stroke="#EDEAE3" stroke-width="3"/></svg><b>横にしてください</b><span id="rot-rec"></span></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

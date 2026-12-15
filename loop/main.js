@@ -7,7 +7,7 @@ import { tapeAuto, tapeProfile } from '../field/lib/chain.js';
 import { shortCode } from '../field/lib/names.js';
 import { resample } from '../field/lib/dsp/util.js';
 
-export const VERSION = 'loop-0.2.0';
+export const VERSION = 'loop-0.2.1';
 const $ = (id) => document.getElementById(id);
 const COLORS = ['#E8913A', '#F2D04B', '#8FBF7A', '#C9A8F0'];
 const TAPES = [['pico', '極小カセット'], ['micro', 'マイクロカセット'], ['answer', '留守電テープ'], ['c90', 'すり切れC90']];
@@ -28,9 +28,10 @@ const send = (m, tr) => { if (S.node) S.node.port.postMessage(m, tr || []); };
 
 // ---------- 保存(アプリを閉じても戻る) ----------
 let saveT = 0;
-function autoState() { return { decks: S.decks, master: S.master, fb: S.fb, absorb: S.absorb, stemsPre: S.stemsPre, stemsShelf: S.stemsShelf, rate: S.ctx ? S.ctx.sampleRate : 0 }; }
+function autoState() { return { decks: S.decks, master: S.master, fb: S.fb, absorb: -1, stemsPre: S.stemsPre, stemsShelf: S.stemsShelf, rate: S.ctx ? S.ctx.sampleRate : 0 }; }
 function saveNow() { clearTimeout(saveT); return putSetting('loop:auto', autoState()).catch(() => {}); }
-addEventListener('pagehide', () => { persistDirty(false); saveNow(); });
+addEventListener('pagehide', () => { releaseAll(); persistDirty(false); saveNow(); });
+addEventListener('blur', () => releaseAll());
 function saveState() {
   clearTimeout(saveT);
   saveT = setTimeout(() => putSetting('loop:auto', autoState()).catch(() => {}), 400);
@@ -149,10 +150,10 @@ function deckHtml(i) {
       '<rect x="74" y="15" width="80" height="6" rx="2" fill="#3A3630"/><rect class="pf" x="74" y="15" width="0" height="6" rx="2" fill="' + COLORS[i] + '"/><rect class="ph" x="74" y="10" width="2" height="16" fill="#EDE6D6"/>' +
     '</svg><button class="key main load" data-a="load" hidden>＋ 素材</button></div>' +
     '<div class="body"><div class="ctrl">' +
-      '<div class="knob" data-k="spd" role="slider" tabindex="0" aria-label="' + n + ' 速さ(上下か左右に引く、ダブルタップで×1)">' + knobSvg(COLORS[i]) + '<span class="kt"><small>速さ</small><b class="kv mono"></b></span></div>' +
-      '<div class="knob" data-k="deg" role="slider" tabindex="0" aria-label="' + n + ' 劣化(ダブルタップで0)">' + knobSvg('#C8B98A') + '<span class="kt"><small>劣化</small><b class="kv mono"></b></span></div>' +
+      '<div class="knob" data-k="spd" role="slider" tabindex="0" aria-label="' + n + ' 速さ(上下か左右に引く、ダブルタップで×1)">' + knobSvg(COLORS[i]) + '<span class="kt"><small>速さ ↕</small><b class="kv mono"></b></span></div>' +
+      '<div class="knob" data-k="deg" role="slider" tabindex="0" aria-label="' + n + ' 劣化(ダブルタップで0)">' + knobSvg('#C8B98A') + '<span class="kt"><small>劣化 ↕</small><b class="kv mono"></b></span></div>' +
       '<div class="row"><button class="key mute" data-a="mute" aria-pressed="false" aria-label="' + n + ' ミュート">M</button>' +
-      '<button class="key abs" data-a="abs" aria-pressed="false" aria-label="押しているあいだ ' + n + ' にほかの音を吸い込む">吸</button></div>' +
+      '<button class="key abs" data-a="abs" aria-pressed="false" aria-label="押しているあいだ ' + n + ' にほかの音を吸い込む">吸う<small>押す間</small></button></div>' +
     '</div><div class="fader" role="slider" tabindex="0" aria-label="' + n + ' 音量(ダブルタップで標準)"><div class="slot"></div><div class="unity"></div><div class="cap"></div></div></div>' +
   '</div>';
 }
@@ -170,7 +171,7 @@ function drawDeck(i) {
   el.querySelector('.win svg').style.visibility = d.src ? 'visible' : 'hidden';
   const ks = el.querySelector('[data-k="spd"]'), kd = el.querySelector('[data-k="deg"]');
   drawKnob(ks, 'spd', d.speedSet); drawKnob(kd, 'deg', d.degrade);
-  ks.querySelector('.kv').textContent = (d.speedSet < 0 ? '−' : '×') + Math.abs(d.speedSet).toFixed(2);
+  ks.querySelector('.kv').textContent = d.speedSet === 0 ? '停止' : (d.speedSet < 0 ? '◀' : '▶') + Math.abs(d.speedSet).toFixed(2);
   ks.classList.toggle('snap', SNAPS.includes(d.speedSet));
   ks.setAttribute('aria-valuetext', d.speedSet.toFixed(2));
   kd.querySelector('.kv').textContent = Math.round(d.degrade);
@@ -178,6 +179,7 @@ function drawDeck(i) {
   const m = el.querySelector('.mute'); m.classList.toggle('on', d.mute); m.setAttribute('aria-pressed', String(d.mute));
   const a = el.querySelector('.abs'); a.classList.toggle('on', S.absorb === i); a.setAttribute('aria-pressed', String(S.absorb === i));
   el.classList.toggle('target', S.absorb === i);
+  el.classList.toggle('feeding', S.absorb >= 0 && S.absorb !== i && !!d.src && !d.mute && d.vol > 0.01);
   el.classList.toggle('muted', d.mute);
   el.classList.toggle('empty-deck', !d.src);
   const f = el.querySelector('.fader'), p = posOf(d.vol);
@@ -191,6 +193,7 @@ function drawAll() { for (let i = 0; i < 4; i++) drawDeck(i); drawBar(); documen
 
 // テープ窓のリールと位置(毎フレーム)
 let raf = 0, lastT = 0, lastPos = [0, 0, 0, 0];
+const absTravel = [0, 0, 0, 0];
 function kick() { if (!raf) raf = requestAnimationFrame(frame); }
 function frame(t) {
   raf = 0;
@@ -209,8 +212,12 @@ function frame(t) {
     spokes[1].setAttribute('transform', 'rotate(' + (S.angle[i][0] % 360).toFixed(1) + ' 52 18)');
     el.querySelector('.pf').setAttribute('width', (80 * pos).toFixed(1));
     el.querySelector('.ph').setAttribute('x', (73 + 80 * pos).toFixed(1));
-    // 吸い込みの世代: 吸っているあいだにループが1周したら1つ数える
-    if (S.absorb === i && Math.abs(sp) > 0.01 && ((sp > 0 && pos < lastPos[i] - 0.5) || (sp < 0 && pos > lastPos[i] + 0.5))) { d.gen++; drawDeck(i); saveState(); }
+    // 吸い込みの世代: 吸っているあいだにテープが1周ぶん進んだら1つ数える(向きは問わない)
+    if (S.absorb === i) {
+      let dp = Math.abs(pos - lastPos[i]); if (dp > 0.5) dp = 1 - dp;
+      absTravel[i] += dp;
+      if (absTravel[i] >= 1) { absTravel[i] -= 1; d.gen++; drawDeck(i); saveState(); }
+    }
     lastPos[i] = pos;
   }
   if (S.rec || Object.values(KG).some(Boolean)) moving = true;
@@ -236,47 +243,69 @@ function setDegrade(i, v) {
   S.decks[i].degrade = Math.max(0, Math.min(100, Math.round(v)));
   pushTape(i); drawDeck(i); saveState();
 }
-// ツマミ: 上か右へ引くと上がる(相対)。速く回して離すと、少しのあいだ惰性で回る。ダブルタップで基準に戻す
+// 指を離したことにする(画面が隠れた・読み込み・止めた): 吸を止め、引いている途中の操作も終える
+const releasers = new Set();
+function releaseAll() { for (const f of releasers) f(); heldAbs.length = 0; if (S.absorb >= 0) { S.absorb = -1; pushMaster(); drawAll(); } }
+function stopInertia(i) { for (const k of ['spd', 'deg']) if (KG[i + k]) { cancelAnimationFrame(KG[i + k]); KG[i + k] = 0; } }
+// ダブルタップ: 短いタップが2回、近い場所で、間に引く操作がないとき
+function tapper(home) {
+  let last = null;
+  return {
+    reset() { last = null; },
+    tap(e, t0) {
+      const now = performance.now();
+      if (now - t0 > 200) { last = null; return; }
+      if (last && now - last.t < 320 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 20) { last = null; home(); if (navigator.vibrate) navigator.vibrate(8); return; }
+      last = { t: now, x: e.clientX, y: e.clientY };
+    }
+  };
+}
+// ツマミ: 上下か左右に引く(最初に大きく動いた向きに固定)。速さだけ、速くはじくと少し惰性で回る。ダブルタップで基準に戻す
 function bindKnob(el, i, k) {
   const K = KNOB[k], get = () => (k === 'spd' ? S.decks[i].speedSet : S.decks[i].degrade);
   const set = (v) => (k === 'spd' ? setSpeed(i, v, true) : setDegrade(i, v));
-  let g = null, lastTap = 0;
+  const dt2 = tapper(() => set(K.home));
+  let g = null;
+  releasers.add(() => { g = null; });
   el.addEventListener('pointerdown', (e) => {
     if (g) return;
     e.preventDefault(); el.setPointerCapture(e.pointerId);
-    if (KG[i + k]) { cancelAnimationFrame(KG[i + k]); KG[i + k] = 0; } // 惰性で回っていたら止める(指で押さえた)
-    g = { id: e.pointerId, x: e.clientX, y: e.clientY, raw: get(), moved: false, t: performance.now(), vel: 0, lx: e.clientX, ly: e.clientY };
+    const caught = !!KG[i + k];
+    stopInertia(i); // 惰性で回っていたら止める(指で押さえた)
+    if (caught) dt2.reset();
+    g = { id: e.pointerId, x: e.clientX, y: e.clientY, raw: get(), moved: false, t0: performance.now(), axis: null, lx: e.clientX, ly: e.clientY, hist: [], caught };
   });
   el.addEventListener('pointermove', (e) => {
     if (!g || g.id !== e.pointerId) return;
-    if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 6) return;
-    g.moved = true;
-    const now = performance.now(), dt = Math.max(0.004, (now - g.t) / 1000);
-    const dv = ((e.clientX - g.lx) - (e.clientY - g.ly)) * K.perPx;
+    const ax = e.clientX - g.x, ay = e.clientY - g.y;
+    if (!g.moved) { if (Math.hypot(ax, ay) < 6) return; g.moved = true; g.axis = Math.abs(ax) > Math.abs(ay) ? 'x' : 'y'; dt2.reset(); }
+    const dv = (g.axis === 'x' ? e.clientX - g.lx : -(e.clientY - g.ly)) * K.perPx;
+    g.lx = e.clientX; g.ly = e.clientY;
     g.raw = Math.max(K.min, Math.min(K.max, g.raw + dv));
-    g.vel = g.vel * 0.6 + (dv / dt) * 0.4;
-    g.t = now; g.lx = e.clientX; g.ly = e.clientY;
+    const now = performance.now();
+    g.hist.push([now, g.raw]); while (g.hist.length > 2 && now - g.hist[0][0] > 80) g.hist.shift();
     set(g.raw);
   });
   const end = (e) => {
     if (!g || g.id !== e.pointerId) return;
     const gg = g; g = null;
-    if (!gg.moved) {
-      const now = performance.now();
-      if (now - lastTap < 320) { set(K.home); if (navigator.vibrate) navigator.vibrate(8); lastTap = 0; } else lastTap = now;
-      return;
-    }
-    // 惰性: 速く回して離したときだけ(止めてから離したら惰性なし)
-    if (performance.now() - gg.t > 80 || Math.abs(gg.vel) < (K.max - K.min) * 0.15) return;
+    if (e.type === 'pointercancel') return;
+    if (!gg.moved) { if (!gg.caught) dt2.tap(e, gg.t0); return; }
+    if (k !== 'spd' || gg.hist.length < 2) return;
+    // 惰性: 最後の 80ms で 1秒あたり 6 以上の速さで回していたときだけ
+    const now = performance.now(), [t0, r0] = gg.hist[0];
+    if (now - gg.hist[gg.hist.length - 1][0] > 60) return; // 止めてから離した
+    const vel0 = (gg.raw - r0) / Math.max(0.016, (now - t0) / 1000);
+    if (Math.abs(vel0) < 6) return;
     const vmax = (K.max - K.min) * 0.75; // はじいても飛びすぎないように
-    let raw = gg.raw, vel = Math.max(-vmax, Math.min(vmax, gg.vel)), t0 = performance.now();
+    let raw = gg.raw, vel = Math.max(-vmax, Math.min(vmax, vel0)), tl = performance.now();
     const step = (t) => {
-      const dt = Math.min(0.05, (t - t0) / 1000); t0 = t;
+      const dt = Math.max(0, Math.min(0.05, (t - tl) / 1000)); tl = Math.max(tl, t);
       const prev = raw;
       raw = Math.max(K.min, Math.min(K.max, raw + vel * dt));
       vel *= Math.exp(-dt / 0.2);
       // ゆっくりになって吸着点を通ったら、そこで止まる
-      const stopAt = k === 'spd' && Math.abs(vel) < (K.max - K.min) * 0.6 ? SNAPS.find((s) => (prev - s) * (raw - s) <= 0 && prev !== s) : undefined;
+      const stopAt = Math.abs(vel) < (K.max - K.min) * 0.6 ? SNAPS.find((s) => (prev - s) * (raw - s) <= 0 && prev !== s) : undefined;
       if (stopAt !== undefined) { set(stopAt); KG[i + k] = 0; return; }
       set(raw);
       if (Math.abs(vel) > (K.max - K.min) * 0.02 && raw > K.min && raw < K.max) KG[i + k] = requestAnimationFrame(step); else KG[i + k] = 0;
@@ -292,23 +321,24 @@ function bindKnob(el, i, k) {
 }
 // フェーダー: つまみを上下に引く(相対。触っただけでは飛ばない)。ダブルタップで標準の音量
 function bindFader(el, i) {
-  let g = null, lastTap = 0;
+  let g = null;
   const setP = (p) => { const d = S.decks[i]; d.vol = volOf(Math.max(0, Math.min(1, p))); send({ type: 'set', i, key: 'vol', value: d.vol }); drawDeck(i); saveState(); };
+  const dt2 = tapper(() => setP(posOf(VOL_DEF)));
+  releasers.add(() => { g = null; });
   el.addEventListener('pointerdown', (e) => {
     if (g) return;
     e.preventDefault(); el.setPointerCapture(e.pointerId);
-    g = { id: e.pointerId, y: e.clientY, p: posOf(S.decks[i].vol), moved: false, h: el.querySelector('.slot').getBoundingClientRect().height || 200 };
+    g = { id: e.pointerId, y: e.clientY, p: posOf(S.decks[i].vol), moved: false, t0: performance.now(), h: el.querySelector('.slot').getBoundingClientRect().height || 200 };
   });
   el.addEventListener('pointermove', (e) => {
     if (!g || g.id !== e.pointerId) return;
-    if (!g.moved && Math.abs(e.clientY - g.y) < 4) return;
-    g.moved = true;
+    if (!g.moved) { if (Math.abs(e.clientY - g.y) < 4) return; g.moved = true; dt2.reset(); }
     setP(g.p - (e.clientY - g.y) / g.h);
   });
   const end = (e) => {
     if (!g || g.id !== e.pointerId) return;
-    if (!g.moved) { const now = performance.now(); if (now - lastTap < 320) { setP(posOf(VOL_DEF)); lastTap = 0; } else lastTap = now; }
-    g = null;
+    const gg = g; g = null;
+    if (e.type !== 'pointercancel' && !gg.moved) dt2.tap(e, gg.t0);
   };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('lostpointercapture', end);
   el.addEventListener('keydown', (e) => {
@@ -316,35 +346,47 @@ function bindFader(el, i) {
     if (dir) { e.preventDefault(); setP(posOf(S.decks[i].vol) + dir * 0.05); }
   });
 }
-// 吸: 押しているあいだだけ、ほかの3本の音をこのループに重ね録りする
+// 吸: 押しているあいだだけ、ほかの3本の音をこのループに重ね録りする。
+// 2つ押したら後から押した方。離したら、まだ押している方に戻る
+const heldAbs = [];
 function setAbsorb(i, on) {
+  const k = heldAbs.indexOf(i);
   if (on) {
     if (!S.decks[i].src) { toast('先に素材を入れてください'); return; }
-    if (S.absorb === i) return;
-    S.absorb = i; S.decks[i].gen++; lastPos[i] = S.eng.pos[i] || 0;
-  } else if (S.absorb !== i) return;
-  else S.absorb = -1;
+    if (k < 0) heldAbs.push(i);
+  } else if (k >= 0) heldAbs.splice(k, 1);
+  else return;
+  const t = heldAbs.length ? heldAbs[heldAbs.length - 1] : -1;
+  if (t === S.absorb) return;
+  if (t >= 0) { absTravel[t] = 0; lastPos[t] = S.eng.pos[t] || 0; }
+  S.absorb = t;
   pushMaster(); drawAll(); kick();
 }
 function bindDeck(i) {
   const el = $('d' + i);
-  el.addEventListener('contextmenu', (e) => e.preventDefault());
   bindKnob(el.querySelector('[data-k="spd"]'), i, 'spd');
   bindKnob(el.querySelector('[data-k="deg"]'), i, 'deg');
   bindFader(el.querySelector('.fader'), i);
-  el.querySelector('[data-a="mute"]').onclick = () => { const d = S.decks[i]; d.mute = !d.mute; send({ type: 'set', i, key: 'mute', value: d.mute }); drawDeck(i); saveState(); };
+  // M は指を置いた瞬間に切り替える(ほかの指が画面にあっても効くように)
+  const mb = el.querySelector('[data-a="mute"]');
+  const toggleMute = () => { const d = S.decks[i]; d.mute = !d.mute; send({ type: 'set', i, key: 'mute', value: d.mute }); drawDeck(i); saveState(); };
+  mb.addEventListener('pointerdown', (e) => { e.preventDefault(); toggleMute(); });
+  mb.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleMute(); } });
   const ab = el.querySelector('[data-a="abs"]');
   ab.addEventListener('pointerdown', (e) => { e.preventDefault(); try { ab.setPointerCapture(e.pointerId); } catch (x) { /* なし */ } setAbsorb(i, true); });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) ab.addEventListener(ev, () => setAbsorb(i, false));
   ab.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setAbsorb(i, true); } });
   ab.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') setAbsorb(i, false); });
-  el.querySelector('[data-a="load"]').onclick = () => openPick(i);
-  // ラベル: 長押しで素材とテープ。空ならタップで素材を選ぶ
+  const lb = el.querySelector('[data-a="load"]');
+  lb.addEventListener('pointerup', (e) => { if (e.isPrimary !== false) openPick(i); });
+  lb.addEventListener('keydown', (e) => { if (e.key === 'Enter') openPick(i); });
+  // ラベル: 長押しで素材とテープ。空ならタップで素材を選ぶ(指が動いたら取り消し)
   const label = el.querySelector('.label');
-  let lp = 0, fired = false;
-  label.addEventListener('pointerdown', (e) => { fired = false; lp = setTimeout(() => { fired = true; pressRing(e.clientX, e.clientY); openSheet(i); }, 450); });
-  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) label.addEventListener(ev, () => clearTimeout(lp));
-  label.addEventListener('click', () => { if (fired) return; if (!S.decks[i].src) openPick(i); else toast('長押しで素材とテープ'); });
+  let lp = 0, fired = false, down = null;
+  label.addEventListener('pointerdown', (e) => { fired = false; down = { x: e.clientX, y: e.clientY, id: e.pointerId }; lp = setTimeout(() => { fired = true; pressRing(e.clientX, e.clientY); openSheet(i); }, 450); });
+  label.addEventListener('pointermove', (e) => { if (down && down.id === e.pointerId && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) { clearTimeout(lp); down = null; } });
+  label.addEventListener('pointerup', () => { clearTimeout(lp); if (down && !fired) { if (!S.decks[i].src) openPick(i); else toast('ラベルを長押しで素材とテープ'); } down = null; });
+  label.addEventListener('pointercancel', () => { clearTimeout(lp); down = null; });
   label.addEventListener('keydown', (e) => { if (e.key === 'Enter') openSheet(i); });
 }
 function pressRing(x, y) {
@@ -522,6 +564,7 @@ function openSheet(i) {
     if (!act) return;
     if (act.dataset.act === 'pick') { sh.hidden = true; openPick(i); }
     else if (act.dataset.act === 'reset') {
+      stopInertia(i); setAbsorb(i, false);
       if (S.absorb === i) { S.absorb = -1; pushMaster(); }
       await reloadFromShelf(i);
       d.gen = 0; pushDeck(i); removeBuf('auto_' + i + '.f32');
@@ -530,6 +573,7 @@ function openSheet(i) {
     }
     else if (act.dataset.act === 'clear') {
       if (!confirm('L' + (i + 1) + ' を空にしますか?(吸い込んだ音も消えます)')) return;
+      stopInertia(i); setAbsorb(i, false);
       Object.assign(d, blankDeck()); loadSeq[i]++; send({ type: 'clear', i }); removeBuf('auto_' + i + '.f32');
       if (S.absorb === i) { S.absorb = -1; pushMaster(); }
       sh.hidden = true; drawAll(); saveState();
@@ -642,6 +686,7 @@ function bindPick() {
     try {
       const buf = await loadRegion(t, P.sel[0], P.sel[1], S.ctx.sampleRate);
       const d = S.decks[i];
+      stopInertia(i); setAbsorb(i, false);
       d.src = { id: t.id, start: P.sel[0], end: P.sel[1] }; d.name = t.memo || t.code; d.seconds = buf.seconds; d.gen = 0;
       loadSeq[i]++;
       send({ type: 'load', i, L: buf.L, R: buf.R }, [buf.L.buffer, buf.R.buffer]);
@@ -650,7 +695,7 @@ function bindPick() {
       saveState();
       closePick(); drawAll(); kick();
       toast('L' + (i + 1) + ' に入れました(' + buf.seconds.toFixed(1) + '秒)');
-      getSetting('loop:hinted').then((h) => { if (!h) { putSetting('loop:hinted', true).catch(() => {}); setTimeout(() => toast('リールを触ってみて(押さえる・回す・はじく)', 4000), 2600); } }).catch(() => {});
+      getSetting('loop:hinted2').then((h) => { if (!h) { putSetting('loop:hinted2', true).catch(() => {}); setTimeout(() => toast('フェーダーとツマミは何本でも同時に触れます。吸うは押しているあいだだけ', 4500), 2600); } }).catch(() => {});
     } catch (e) { toast('読み込めません: ' + errText(e), 4000); }
     $('p-load').disabled = false;
   };
@@ -716,7 +761,7 @@ async function openSess() {
       if (!name) return;
       const id = Date.now().toString(36);
       for (let i = 0; i < 4; i++) { if (!S.decks[i].src) continue; const d = await dump(i); if (d) await writeBuf('s_' + id + '_' + i + '.f32', d.L, d.R); }
-      list.push({ id, name, rate: S.ctx.sampleRate, state: JSON.parse(JSON.stringify({ decks: S.decks, master: S.master, fb: S.fb, absorb: S.absorb })) });
+      list.push({ id, name, rate: S.ctx.sampleRate, state: JSON.parse(JSON.stringify({ decks: S.decks, master: S.master, fb: S.fb, absorb: -1 })) });
       await putSetting('loop:sessions', list); toast('保存しました: ' + name); openSess();
     } else if (act && act.dataset.act === 'update') { checkUpdate(true); }
   };
@@ -724,8 +769,8 @@ async function openSess() {
 }
 async function loadSession(s) {
   if (!s) return;
-  S.absorb = -1; pushMaster(); // 読み込みのあいだに、前の吸い込み先が新しい音を書き換えないように
-  for (let i = 0; i < 4; i++) loadSeq[i]++;
+  releaseAll(); // 読み込みのあいだに、前の吸い込み先が新しい音を書き換えないように
+  for (let i = 0; i < 4; i++) { loadSeq[i]++; stopInertia(i); }
   for (let i = 0; i < 4; i++) {
     const d = Object.assign(blankDeck(), s.state.decks[i] || {});
     S.decks[i] = d;
@@ -736,7 +781,7 @@ async function loadSession(s) {
     pushDeck(i);
     await removeBuf('auto_' + i + '.f32');
   }
-  S.master = s.state.master; S.fb = s.state.fb; S.absorb = s.state.absorb ?? -1;
+  S.master = 0.9; S.fb = Math.min(0.95, s.state.fb ?? 0.7); S.absorb = -1;
   pushMaster(); drawAll(); saveState(); persistDirty(true);
   toast('読み込みました: ' + s.name);
 }
@@ -764,7 +809,7 @@ async function holdScreen(on) {
   } catch (e) { /* 電池が少ないときなど */ }
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { persistDirty(false); saveNow(); }
+  if (document.hidden) { releaseAll(); persistDirty(false); saveNow(); }
   else if (S.started) { holdScreen(true); if (S.ctx && S.ctx.state !== 'running') S.ctx.resume().catch(() => {}); }
 });
 setInterval(() => { if (S.started && !S.rec) persistDirty(false); }, 15000);
@@ -826,4 +871,5 @@ async function boot() {
 }
 // FIELD が新しい版に入れ替わったとき(データベースの形が変わった)
 addEventListener('field-db-old', () => toast('FIELD が新しくなりました。LOOP を閉じて開き直してください', 8000));
+document.getElementById('app').addEventListener('contextmenu', (e) => e.preventDefault()); // 長押しでメニューや選択が出ないように
 boot();
