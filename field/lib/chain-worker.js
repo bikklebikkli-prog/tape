@@ -9,8 +9,32 @@ import { rng, planesOf, lenOf, resample } from './dsp/util.js';
 
 const FN = { pitch: T.pitch, stretch: T.stretch, grain: T.grain, loop: T.loop, reverse: T.reverse, curve: T.curve, tape: M.tape, cut: S.cut, layer: S.layer };
 
+// 途中の段の結果を覚えておく(試聴のとき)。後ろのモジュールだけ変えたら、前の段は計算し直さない
+const CACHE_MAX = 160 * 1024 * 1024; // バイト
+let cache = []; // { key, planes, marks, bytes }
+const bytesOf = (planes) => planes.reduce((a, x) => a + x.byteLength, 0);
+function remember(key, planes, marks) {
+  const b = bytesOf(planes);
+  if (b > CACHE_MAX / 2) return;
+  cache = cache.filter((c) => c.key !== key);
+  cache.push({ key, planes, marks, bytes: b });
+  let total = cache.reduce((a, c) => a + c.bytes, 0);
+  while (total > CACHE_MAX && cache.length) total -= cache.shift().bytes; // 古いものから捨てる
+}
+function recall(key) {
+  const i = cache.findIndex((c) => c.key === key);
+  if (i < 0) return null;
+  const c = cache[i];
+  cache.splice(i, 1); cache.push(c); // 最近使った印
+  return c;
+}
+
+let current = 0;
 self.onmessage = (e) => {
-  run(e.data).catch((err) => self.postMessage({ type: 'error', message: (err && (err.message || err.name)) || String(err) }));
+  const id = e.data.id || 0;
+  current = id;
+  const post = self.postMessage.bind(self);
+  run(e.data, (msg) => post(Object.assign({ id }, msg))).catch((err) => post({ id, type: 'error', message: (err && (err.message || err.name)) || String(err) }));
 };
 
 async function readRange(file, ch, s, e) {
@@ -20,7 +44,8 @@ async function readRange(file, ch, s, e) {
   return planes;
 }
 
-async function run(job) {
+async function run(job, send) {
+  const useCache = job.kind === 'preview';
   const root = await navigator.storage.getDirectory();
   const takes = await root.getDirectoryHandle('takes');
   const src = await (await takes.getFileHandle(job.srcId + '.f32')).getFile();
@@ -41,7 +66,7 @@ async function run(job) {
   const nOut = job.outputs.length;
   for (let j = 0; j < nOut; j++) {
     const o = job.outputs[j];
-    const step = (a, b) => (r) => self.postMessage({ type: 'progress', ratio: (j + a + (b - a) * Math.max(0, Math.min(1, r))) / nOut });
+    const step = (a, b) => (r) => send({ type: 'progress', ratio: (j + a + (b - a) * Math.max(0, Math.min(1, r))) / nOut });
     let s = Math.max(0, Math.min(total, o.start)), en = Math.max(s, Math.min(total, o.end));
     if (en - s > job.maxIn) en = s + job.maxIn;
     // 90°: 切り口をゼロクロスへ(端では寄せない)
@@ -66,22 +91,38 @@ async function run(job) {
     if (job.pre.reverse) planes = planes.map((x) => x.slice().reverse());
     // チェーン
     const mods = job.chain, per = 0.9 / Math.max(1, mods.length);
+    // 次がループ(始まり0)なら、その前のモジュールはループに要る長さだけ作れば足りる(ドローン化などが速くなる)
+    const caps = mods.map((m, k) => {
+      const nx = mods[k + 1];
+      if (nx && nx.type === 'loop' && !nx.params.start) return Math.min(job.maxOut, Math.round(nx.params.len * sr) + Math.round(nx.params.xf * sr) + 64);
+      return job.maxOut;
+    });
     let marks = (o.marks || []).map((x) => x - s); // 印が使えるのは、長さが変わるまで
     if (job.pre.reverse) marks = marks.map((x) => lenOf(planes) - x).reverse();
-    for (let k = 0; k < mods.length; k++) {
+    // 覚えている段のうち、いちばん後ろから始める
+    const keyOf = (k) => JSON.stringify([job.srcId, total, s, en, job.pre, o.marks || [], j, mods.slice(0, k + 1), caps.slice(0, k + 1)]);
+    let k0 = 0;
+    if (useCache) for (let k = mods.length - 1; k >= 0; k--) {
+      const c = recall(keyOf(k));
+      if (c) { planes = c.planes; marks = c.marks; k0 = k + 1; break; }
+    }
+    for (let k = k0; k < mods.length; k++) {
       const m = mods[k], fn = FN[m.type];
       if (!fn) continue;
       const ctx = {
         sr, rng: rng(m.seed + j * 7919), seed: m.seed + j * 7919, progress: step(0.05 + k * per, 0.05 + (k + 1) * per),
-        marks, maxOut: job.maxOut, tear, index: j
+        marks, maxOut: caps[k], tear, index: j
       };
       const before = lenOf(planes);
       planes = fn(planes, m.params, ctx);
       if (lenOf(planes) !== before || m.type === 'cut') marks = [];
       else if (m.type === 'reverse' && m.params.mode === 'all') marks = marks.map((x) => before - x).reverse();
       if (lenOf(planes) > job.maxOut) planes = planes.map((x) => x.slice(0, job.maxOut));
+      if (useCache) remember(keyOf(k), planes, marks);
       if (!lenOf(planes)) break;
     }
+    // 覚えた結果を仕上げで書き換えないよう、写してから仕上げる
+    if (useCache && mods.length) planes = planes.map((x) => x.slice());
     const n = lenOf(planes);
     // 仕上げ: フェード、ノーマライズ
     fade(planes, Math.round(job.post.fadeIn), Math.round(job.post.fadeOut));
@@ -117,9 +158,9 @@ async function run(job) {
     } finally { h.close(); }
     if (tmp.endsWith('.part')) await fh.move(o.outId + '.f32');
     results.push({ outId: o.outId, frames: n, start: s, end: en, peaks, peak });
-    self.postMessage({ type: 'progress', ratio: (j + 1) / nOut });
+    send({ type: 'progress', ratio: (j + 1) / nOut });
   }
-  self.postMessage({ type: 'done', results });
+  send({ type: 'done', results });
 }
 
 function edge(planes, f) {

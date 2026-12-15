@@ -12,55 +12,79 @@
 <body>
 <div id="app">
   <!-- 録る -->
-  <section class="screen" id="screen-rec" data-screen="rec">
-    <header class="head">
-      <h1>録る</h1>
-      <span class="chip mono" id="rec-input">入力:—</span>
-    </header>
-    <div class="cassette-big" id="rec-cassette">
-      <svg viewBox="0 0 350 210" aria-hidden="true">
-        <rect x="1" y="1" width="348" height="208" rx="14" fill="#2E2B27" stroke="#45413A" stroke-width="2"/>
-        <circle cx="14" cy="14" r="3" fill="#45413A"/><circle cx="336" cy="14" r="3" fill="#45413A"/><circle cx="14" cy="196" r="3" fill="#45413A"/><circle cx="336" cy="196" r="3" fill="#45413A"/>
-        <rect id="rec-label" x="18" y="16" width="314" height="148" rx="8" fill="#EDE6D6"/>
-        <rect id="rec-stripe" x="18" y="16" width="314" height="10" rx="4" fill="#E8913A"/>
-        <line x1="34" y1="62" x2="316" y2="62" stroke="#BFB7A6"/><line x1="34" y1="80" x2="316" y2="80" stroke="#BFB7A6"/>
-        <rect x="80" y="92" width="190" height="62" rx="9" fill="#151413" stroke="#45413A" stroke-width="2"/>
-        <path d="M128 148 L222 148" stroke="#4A3A2C" stroke-width="3"/>
-        <path d="M92 209 L112 176 L238 176 L258 209" fill="#26241F"/>
-        <circle cx="140" cy="194" r="4" fill="#151413"/><circle cx="210" cy="194" r="4" fill="#151413"/>
-      </svg>
-      <div class="lbl-code mono" id="rec-code">FR_—</div>
-      <div class="lbl-side">A</div>
-      <div class="lbl-tape" id="rec-tapename">素材 · ノーマルテープ(音声処理なし)</div>
-      <div class="reel reel-l" id="reel-l"><svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="27" fill="#4A3A2C"/><circle cx="30" cy="30" r="11" fill="#EDEAE3"/><rect x="28" y="20" width="4" height="7" fill="#151413"/><rect x="28" y="33" width="4" height="7" fill="#151413"/><rect x="20" y="28" width="7" height="4" fill="#151413"/><rect x="33" y="28" width="7" height="4" fill="#151413"/></svg></div>
-      <div class="reel reel-r" id="reel-r"><svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="18" fill="#4A3A2C"/><circle cx="30" cy="30" r="11" fill="#EDEAE3"/><rect x="28" y="20" width="4" height="7" fill="#151413"/><rect x="28" y="33" width="4" height="7" fill="#151413"/><rect x="20" y="28" width="7" height="4" fill="#151413"/><rect x="33" y="28" width="7" height="4" fill="#151413"/></svg></div>
-    </div>
-
-    <div class="modes">
-      <button class="mode on" id="mode-mat" data-mode="mat" aria-pressed="true"><span class="mini-tape white"></span><span><b>素材</b><small>ノーマルテープ</small></span></button>
-      <button class="mode" id="mode-phone" data-mode="phone" aria-pressed="false"><span class="mini-tape blue"></span><span><b>端末の色</b><small>留守電テープ</small></span></button>
-    </div>
-
-    <div class="vu-row">
-      <div class="vu">
-        <svg viewBox="0 0 150 76" aria-hidden="true"><path d="M20 66 A58 58 0 0 1 130 66" fill="none" stroke="#2A2825" stroke-width="1.5"/><path d="M104 30 A58 58 0 0 1 130 66" fill="none" stroke="#D2513A" stroke-width="4"/><text x="16" y="20" font-size="9" fill="#2A2825">-20</text><text x="66" y="14" font-size="9" fill="#2A2825">-7</text><text x="118" y="20" font-size="9" fill="#D2513A">+3</text><text x="64" y="58" font-size="10" font-weight="700" fill="#2A2825">VU</text></svg>
-        <div class="needle" id="vu-needle"></div>
+  <section class="screen rec-screen" id="screen-rec" data-screen="rec">
+    <h1 class="sr">録る</h1>
+    <div class="body" id="rec-body">
+      <!-- マイクの頭 -->
+      <div class="mic-head" aria-hidden="true">
+        <span class="led-wrap"><span class="led" id="rec-led"></span><i>REC</i></span>
+        <svg class="grille" viewBox="0 0 220 48"><defs><pattern id="holes" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.5" fill="#0E0D0C"/></pattern><clipPath id="gclip"><rect x="1" y="1" width="218" height="46" rx="20"/></clipPath></defs>
+          <rect x="1" y="1" width="218" height="46" rx="20" fill="#3A3630" stroke="#55504A"/>
+          <g clip-path="url(#gclip)"><ellipse cx="88" cy="24" rx="34" ry="16" fill="#26231F" transform="rotate(-25 88 24)"/><ellipse cx="132" cy="24" rx="34" ry="16" fill="#26231F" transform="rotate(25 132 24)"/><rect width="220" height="48" fill="url(#holes)"/></g></svg>
+        <i class="brand">FIELD</i>
       </div>
-      <div class="vu-info">
-        <div class="mono big" id="rec-time">00:00</div>
-        <div class="status" id="rec-status" aria-live="polite">待機中</div>
+
+      <!-- 液晶 -->
+      <div class="lcd" id="rec-lcd">
+        <div class="lcd-row top"><span class="st" id="rec-status" aria-live="polite">待機中</span><span class="mono" id="rec-code">FR_—</span><span class="hold-tag" id="rec-holdtag" hidden>HOLD</span></div>
+        <div class="lcd-row mid"><span class="counter mono" id="rec-time">00:00</span><span class="side"><span class="mono" id="rec-remain">残 —</span><span id="rec-mode">素材</span></span></div>
+        <div class="lcd-row fmt mono" id="rec-input">48kHz · 32bit float · —</div>
+        <div class="meters" aria-hidden="true">
+          <div class="mrow"><b>L</b><div class="mbar"><div class="mfill" id="m-l"></div><div class="mhold" id="mh-l"></div></div><span class="clip" id="clip-l">CLIP</span></div>
+          <div class="mrow"><b>R</b><div class="mbar"><div class="mfill" id="m-r"></div><div class="mhold" id="mh-r"></div></div><span class="clip" id="clip-r">CLIP</span></div>
+          <div class="mscale mono"><span style="left:0">-48</span><span style="left:25%">-36</span><span style="left:50%">-24</span><span style="left:75%">-12</span><span style="left:87.5%">-6</span><span style="left:100%">0</span></div>
+        </div>
       </div>
-    </div>
 
-    <div class="strip" id="rec-strip"><span class="strip-note" id="rec-marks" aria-live="polite">グリースペンシルの印 0</span></div>
+      <!-- 窓: カセットと VU -->
+      <div class="window-row">
+<div class="cassette-big" id="rec-cassette">
+        <svg viewBox="0 0 350 210" aria-hidden="true">
+          <rect x="1" y="1" width="348" height="208" rx="14" fill="#2E2B27" stroke="#45413A" stroke-width="2"/>
+          <circle cx="14" cy="14" r="3" fill="#45413A"/><circle cx="336" cy="14" r="3" fill="#45413A"/><circle cx="14" cy="196" r="3" fill="#45413A"/><circle cx="336" cy="196" r="3" fill="#45413A"/>
+          <rect id="rec-label" x="18" y="16" width="314" height="148" rx="8" fill="#EDE6D6"/>
+          <rect id="rec-stripe" x="18" y="16" width="314" height="10" rx="4" fill="#E8913A"/>
+          <line x1="34" y1="62" x2="316" y2="62" stroke="#BFB7A6"/><line x1="34" y1="80" x2="316" y2="80" stroke="#BFB7A6"/>
+          <rect x="80" y="92" width="190" height="62" rx="9" fill="#151413" stroke="#45413A" stroke-width="2"/>
+          <path d="M128 148 L222 148" stroke="#4A3A2C" stroke-width="3"/>
+          <path d="M92 209 L112 176 L238 176 L258 209" fill="#26241F"/>
+          <circle cx="140" cy="194" r="4" fill="#151413"/><circle cx="210" cy="194" r="4" fill="#151413"/>
+        </svg>
+        <div class="lbl-code mono" id="rec-code2" aria-hidden="true">FR_—</div>
+        <div class="lbl-side">A</div>
+        <div class="lbl-tape" id="rec-tapename">素材 · ノーマルテープ(音声処理なし)</div>
+        <div class="reel reel-l" id="reel-l"><svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="27" fill="#4A3A2C"/><circle cx="30" cy="30" r="11" fill="#EDEAE3"/><rect x="28" y="20" width="4" height="7" fill="#151413"/><rect x="28" y="33" width="4" height="7" fill="#151413"/><rect x="20" y="28" width="7" height="4" fill="#151413"/><rect x="33" y="28" width="7" height="4" fill="#151413"/></svg></div>
+        <div class="reel reel-r" id="reel-r"><svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="18" fill="#4A3A2C"/><circle cx="30" cy="30" r="11" fill="#EDEAE3"/><rect x="28" y="20" width="4" height="7" fill="#151413"/><rect x="28" y="33" width="4" height="7" fill="#151413"/><rect x="20" y="28" width="7" height="4" fill="#151413"/><rect x="33" y="28" width="7" height="4" fill="#151413"/></svg></div>
+      </div>
+        <div class="vu">
+          <svg viewBox="0 0 150 76" aria-hidden="true"><path d="M20 66 A58 58 0 0 1 130 66" fill="none" stroke="#2A2825" stroke-width="1.5"/><path d="M104 30 A58 58 0 0 1 130 66" fill="none" stroke="#D2513A" stroke-width="4"/><text x="16" y="20" font-size="9" fill="#2A2825">-20</text><text x="66" y="14" font-size="9" fill="#2A2825">-7</text><text x="118" y="20" font-size="9" fill="#D2513A">+3</text><text x="64" y="58" font-size="10" font-weight="700" fill="#2A2825">VU</text></svg>
+          <div class="needle" id="vu-needle"></div>
+        </div>
+      </div>
 
-    <div class="keys">
-      <button class="key rec" id="key-rec" aria-label="REC(タップで待機、長押しで録音)" aria-pressed="false"><span class="dot"></span>REC</button>
-      <button class="key" id="key-play" aria-label="PLAY"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8z" fill="currentColor"/></svg>PLAY</button>
-      <button class="key" id="key-stop" aria-label="STOP"><span class="sq"></span>STOP</button>
-      <button class="key mark" id="key-mark" aria-label="印をつける"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>MARK</button>
+      <div class="strip" id="rec-strip"><span class="strip-note" id="rec-marks" aria-live="polite">グリースペンシルの印 0</span></div>
+
+      <!-- テープの切り替え(スライドスイッチ) -->
+      <div class="tapesw" role="group" aria-label="テープ(録音モード)">
+        <i class="eng">テープ</i>
+        <div class="sw">
+          <button class="mode on" id="mode-mat" data-mode="mat" aria-pressed="true"><span class="mini-tape white"></span><span><b>素材</b><small>ノーマル</small></span></button>
+          <button class="mode" id="mode-phone" data-mode="phone" aria-pressed="false"><span class="mini-tape blue"></span><span><b>端末の色</b><small>留守電</small></span></button>
+        </div>
+      </div>
+
+      <div class="grow"></div>
+
+      <!-- キー -->
+      <div class="keys rec-keys">
+        <button class="key rec" id="key-rec" aria-label="REC(タップで待機、長押しで録音)" aria-pressed="false"><span class="dot"></span>REC</button>
+        <button class="key" id="key-play" aria-label="PLAY"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8z" fill="currentColor"/></svg>PLAY</button>
+        <button class="key" id="key-stop" aria-label="STOP"><span class="sq"></span>STOP</button>
+        <button class="key mark" id="key-mark" aria-label="印をつける"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>MARK</button>
+        <button class="key hold" id="key-hold" aria-pressed="false" aria-label="HOLD(ポケットの中で誤操作しないように、キーを効かなくする)"><span class="slide"><span></span></span>HOLD</button>
+      </div>
+      <p class="hint">REC → PLAY、または REC 長押しで録音</p>
     </div>
-    <p class="hint">REC を押してから PLAY で録音開始(REC の長押しでも可)</p>
   </section>
 
   <!-- 棚 -->
@@ -93,7 +117,8 @@
     <button class="zchip redo" id="e-redo" hidden>↩ 元のカセットに戻って作り直す</button>
 
     <div class="deck">
-      <div class="overview" id="e-over" aria-label="全体。タップでその辺りを表示"><div class="ov-trim" id="e-ov-trim"></div><div class="ov-view" id="e-ov-view"></div></div>
+      <div class="overview" id="e-over" role="scrollbar" aria-label="全体。引くと表示を動かす"><div class="ov-trim" id="e-ov-trim"></div><div class="ov-view" id="e-ov-view"></div></div>
+      <div class="ruler" id="e-ruler" aria-label="時間の目盛り。触った位置から再生"><div class="loopbar" id="e-loopbar" hidden><span>LOOP</span></div><div class="ticks" id="e-ticks"></div></div>
       <div class="editor" id="e-editor" aria-label="波形。タップで再生位置、横に引くと表示を動かす">
         <div class="wave-svg" id="e-wave"></div>
         <div class="shade" id="e-shade-l"></div><div class="shade" id="e-shade-r"></div>
@@ -101,6 +126,7 @@
         <div id="e-marks"></div>
         <div class="cursor" id="e-cursor"></div>
         <div class="playhead" id="e-playhead" hidden></div>
+        <div class="limit" id="e-limit" hidden><span>加工はここまで</span></div>
         <div class="edge-line" id="e-line-l"></div><div class="edge-line" id="e-line-r"></div>
       </div>
       <div class="tabs-row" id="e-tabs" aria-label="区間のつまみ。この帯のどこを引いても近い方が動く。下に引くほど細かく動く">
@@ -108,7 +134,6 @@
         <div class="htab r" id="e-h-r" role="slider" tabindex="0" aria-label="区間の終わり">終</div>
       </div>
     </div>
-    <div class="range mono" id="e-range" aria-live="polite"></div>
 
     <div class="zoom">
       <button class="zchip" id="e-z-all">全体</button>
@@ -125,17 +150,12 @@
       <button class="nudge here" id="e-here" aria-label="再生位置に合わせる">ここ</button>
     </div>
 
-    <div class="row4">
-      <button class="btn" id="e-play">再生</button>
-      <button class="btn toggle-btn" id="e-loop" aria-pressed="false">ループ</button>
-      <button class="btn grease" id="e-addmark">印を足す</button>
-      <button class="btn" id="e-delmark" disabled>印を消す</button>
-    </div>
+
 
     <div class="card stack chain" id="c-card">
-      <div class="card-head"><b>チェーン</b><button class="toggle on" id="c-fx" aria-pressed="true" aria-label="加工を通して聴く">加工 オン</button></div>
+      <div class="card-head"><b>チェーン</b><span class="muted small" id="c-fxnote"></span></div>
       <div class="c-list" id="c-list"></div>
-      <p class="muted small" id="c-empty">モジュールを足すと、上から順にかかります。長押しで並べ替え。</p>
+      <p class="muted small" id="c-empty">モジュールを足すと、上から順にかかります(長押しで並べ替え)。下の FX で素の音と聴き比べ。</p>
       <div class="c-add" id="c-add">
         <button class="addbtn" data-k="time" style="--kc:#4A90D9">+時間</button>
         <button class="addbtn" data-k="media" style="--kc:#E8913A">+媒体</button>
@@ -174,6 +194,19 @@
     </div>
     <p class="muted small center" id="e-busy" aria-live="polite"></p>
     <button class="btn danger" id="e-del">このカセットを消す</button>
+
+    <!-- 下に固定するキー(録ると同じ形・同じ並び) -->
+    <div class="edit-deck" id="e-deck">
+      <div class="mini-lcd mono"><span id="e-pstate" aria-hidden="true">■</span><span id="e-range" aria-live="polite"></span></div>
+      <div class="keys edit-keys">
+        <button class="key loop" id="e-loop" aria-pressed="false" aria-label="ループ(区間をくり返す)"><span class="lamp"></span>LOOP</button>
+        <button class="key play" id="e-play" aria-label="再生・一時停止">PLAY</button>
+        <button class="key stop" id="e-stop" aria-label="停止して区間の頭へ"><span class="sq"></span>STOP</button>
+        <button class="key mark" id="e-addmark" aria-label="印を足す"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>MARK</button>
+        <button class="key mark del" id="e-delmark" aria-label="選んだ印を消す" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4"/></svg>×MARK</button>
+        <button class="key hold fx" id="c-fx" aria-pressed="true" aria-label="加工を通して聴く(オフで素の音)"><span class="slide"><span></span></span>FX</button>
+      </div>
+    </div>
   </section>
 
   <!-- 渡す -->

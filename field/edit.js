@@ -147,6 +147,62 @@ function zoom(factor, center) {
   setView(c - span / 2, c + span / 2);
 }
 
+// ---------- 時間の目盛り(ルーラー) ----------
+const STEPS = [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
+function drawRuler() {
+  const t = E.take, [v0, v1] = E.view, span = (v1 - v0) / t.sampleRate;
+  const w = $('e-ruler').clientWidth || 320;
+  // ラベルが重ならない間隔(だいたい 44px 以上)
+  const major = STEPS.find((s) => (s / span) * w >= 44) || 3600;
+  const minor = major / 5;
+  const a = Math.ceil(sec(v0) / minor) * minor;
+  let h = '';
+  for (let x = a; x <= sec(v1) + 1e-9; x += minor) {
+    const u = (x * t.sampleRate - v0) / (v1 - v0), mj = Math.abs(x / major - Math.round(x / major)) < 1e-6;
+    h += '<span class="' + (mj ? 'mj' : '') + '" style="left:' + (u * 100).toFixed(2) + '%;height:' + (mj ? 9 : 5) + 'px"></span>';
+    if (mj && u > 0.02 && u < 0.98) h += '<b style="left:' + (u * 100).toFixed(2) + '%">' + rulerLabel(x, major) + '</b>';
+  }
+  $('e-ticks').innerHTML = h;
+  // ループの帯(ループがオンのとき、区間の上に)
+  $('e-loopbar').hidden = !E.loop;
+  if (E.loop) {
+    const l = Math.max(0, vx(E.trim[0])), r = Math.min(1, vx(E.trim[1]));
+    $('e-loopbar').style.left = (l * 100) + '%'; $('e-loopbar').style.width = (Math.max(0, r - l) * 100) + '%';
+  }
+}
+function rulerLabel(x, step) {
+  const m = Math.floor(x / 60), s = x - m * 60;
+  const d = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  return (m ? m + ':' + s.toFixed(d).padStart(d ? 3 + d : 2, '0') : s.toFixed(d) + (step >= 1 ? 's' : ''));
+}
+// ルーラー: 触った位置へ再生位置を動かす(引けば追いかける)。鳴らしているなら、そこから鳴らし直す
+function bindRuler() {
+  const el = $('e-ruler');
+  let g = null;
+  const at = (x) => { const f = frameAt(x); E.cursor = Math.max(E.trim[0], Math.min(E.trim[1] - 1, f)); E.sel = -1; drawAll(); };
+  el.addEventListener('pointerdown', (e) => { if (!E.take || g) return; g = e.pointerId; el.setPointerCapture(e.pointerId); at(e.clientX); });
+  el.addEventListener('pointermove', (e) => { if (g === e.pointerId) at(e.clientX); });
+  const end = (e) => { if (g !== e.pointerId) return; g = null; if (E.playing) startPlay(E.cursor); };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  // 全体の帯: 枠を引くと表示が動く。枠の外を触るとそこへ
+  const ov = $('e-over');
+  let o = null;
+  ov.addEventListener('pointerdown', (e) => {
+    if (!E.take || o) return;
+    const r = ov.getBoundingClientRect(), f = ((e.clientX - r.left) / r.width) * E.take.frames, span = E.view[1] - E.view[0];
+    if (f < E.view[0] || f > E.view[1]) setView(f - span / 2, f + span / 2);
+    o = { id: e.pointerId, x: e.clientX, v0: E.view[0] };
+    ov.setPointerCapture(e.pointerId);
+  });
+  ov.addEventListener('pointermove', (e) => {
+    if (!o || o.id !== e.pointerId) return;
+    const r = ov.getBoundingClientRect(), span = E.view[1] - E.view[0], d = ((e.clientX - o.x) / r.width) * E.take.frames;
+    setView(o.v0 + d, o.v0 + d + span);
+  });
+  const oe = (e) => { if (o && o.id === e.pointerId) o = null; };
+  ov.addEventListener('pointerup', oe); ov.addEventListener('pointercancel', oe);
+}
+
 // ---------- 描く ----------
 const vx = (f) => (f - E.view[0]) / Math.max(1, E.view[1] - E.view[0]); // 表示範囲の中の位置 0〜1
 const pct = (f) => (Math.max(-0.05, Math.min(1.05, vx(f))) * 100).toFixed(3) + '%';
@@ -178,6 +234,13 @@ function drawAll() {
   const cuts = [E.trim[0]].concat(marksIn(), [E.trim[1]]);
   $('e-segs').innerHTML = cuts.length > 2 ? cuts.slice(0, -1).map((c, i) => { const m = (c + cuts[i + 1]) / 2; return inView(m) ? '<span style="left:' + pct(m) + '">' + String.fromCharCode(65 + (i % 26)) + '</span>' : ''; }).join('') : '';
   // 全体の中の位置
+  drawRuler();
+  $('e-editor').classList.toggle('looping', E.loop);
+  // 加工がかかるのは区間の頭3分まで: それより後ろを斜線で
+  const lim = E.trim[0] + CHAIN_MAX_IN * t.sampleRate;
+  const showLim = activeChain(E.chain).length > 0 && E.fx && E.trim[1] > lim && lim < v1;
+  $('e-limit').hidden = !showLim;
+  if (showLim) { $('e-limit').style.left = (Math.max(0, vx(lim)) * 100).toFixed(2) + '%'; $('e-limit').style.right = ((1 - Math.min(1, vx(E.trim[1]))) * 100).toFixed(2) + '%'; }
   const T = Math.max(1, t.frames);
   $('e-ov-trim').style.left = (E.trim[0] / T * 100) + '%'; $('e-ov-trim').style.width = ((E.trim[1] - E.trim[0]) / T * 100) + '%';
   $('e-ov-view').style.left = (v0 / T * 100) + '%'; $('e-ov-view').style.width = Math.max(1.5, (v1 - v0) / T * 100) + '%';
@@ -191,6 +254,8 @@ function drawAll() {
   $('e-split').textContent = n > 1 ? '印のところで切る(' + n + '本)' : '印のところで切る';
   $('e-split').disabled = busy() || n < 2;
   $('e-delmark').disabled = busy() || E.sel < 0;
+  // 印を選んでいるときは MARK が ×MARK(印を消す)に変わる
+  $('e-addmark').hidden = E.sel >= 0; $('e-delmark').hidden = E.sel < 0;
   $('e-pick').querySelectorAll('button').forEach((b) => { const on = Number(b.dataset.p) === E.pick; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   $('e-loop').classList.toggle('on', E.loop); $('e-loop').setAttribute('aria-pressed', String(E.loop));
   document.querySelectorAll('#e-angles .angle').forEach((b) => { const on = Number(b.dataset.a) === E.angle; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
@@ -223,22 +288,41 @@ function saveEdit(now) {
 
 // ---------- 再生(ループあり) ----------
 let playSeq = 0;
+// PLAY: 再生・一時停止(止めた位置から続ける)。STOP: 止めて区間の頭へ
 async function play() {
-  if (E.playing) { stop(); return; }
+  if (E.playing) {
+    const p = srcPos(), rel = relPos();
+    stop();
+    E.cursor = p != null ? Math.max(E.trim[0], Math.min(E.trim[1] - 1, p)) : E.trim[0] + Math.round(rel * (E.trim[1] - E.trim[0]));
+    drawAll();
+    return;
+  }
   await startPlay();
+}
+function stopKey() { stop(); E.cursor = E.trim[0]; drawAll(); }
+function setPlayKey(on) {
+  $('e-play').textContent = on ? 'PAUSE' : 'PLAY';
+  $('e-play').classList.toggle('on', on);
+  $('e-pstate').textContent = on ? '▶' : '■';
+  $('e-pstate').parentElement.classList.toggle('lit', on);
 }
 async function startPlay(fromFrame) {
   if (D.isBusy()) { D.toast('録音中は再生できません(音が録り込まれるため)'); return; }
   const t = E.take;
   if (!t) return;
-  if (useFx()) return startPreview(fromFrame != null ? (fromFrame - E.trim[0]) / Math.max(1, E.trim[1] - E.trim[0]) : (E.cursor - E.trim[0]) / Math.max(1, E.trim[1] - E.trim[0]));
+  if (useFx()) {
+    const cov = Math.max(1, Math.min(E.trim[1] - E.trim[0], CHAIN_MAX_IN * t.sampleRate)); // 加工がかかる長さ
+    const f = fromFrame != null ? fromFrame : E.cursor, rel = (f - E.trim[0]) / cov;
+    return startPreview(rel >= 0 && rel < 1 ? rel : 0);
+  }
   const my = ++playSeq;
   E.pv = false;
   let from = fromFrame != null ? fromFrame : E.cursor;
   if (!(from >= E.trim[0] && from < E.trim[1] - t.sampleRate * 0.05)) from = E.trim[0];
   E.playEnd = sec(E.trim[1]);
   E.playing = true;
-  $('e-play').textContent = '止める';
+  D.holdScreen(true, 'play'); // 再生中に画面が消えて止まらないように
+  setPlayKey(true);
   let ok = false;
   if (E.loop && sec(E.trim[1] - E.trim[0]) <= LOOP_MAX) {
     E.loopKind = 'seamless';
@@ -292,12 +376,17 @@ function chainJob(t, kind, outputs, st, chain) {
     chain: mods, tear, maxIn: CHAIN_MAX_IN * sr, maxOut: CHAIN_MAX_OUT * sr
   };
 }
-function runChain(job, onProgress) {
-  const w = new Worker(new URL('./lib/chain-worker.js', import.meta.url), { type: 'module' });
+// 試聴用の計算係は使い回す(途中の段の結果を覚えていて、後ろだけ変えたときに速い)
+let pvW = null, jobSeq = 0;
+function runChain(job, onProgress, keep) {
+  const w = keep ? (pvW || (pvW = new Worker(new URL('./lib/chain-worker.js', import.meta.url), { type: 'module' }))) : new Worker(new URL('./lib/chain-worker.js', import.meta.url), { type: 'module' });
+  const id = ++jobSeq;
+  job.id = id;
   const p = new Promise((res, rej) => {
-    w.onerror = (e) => { e.preventDefault(); rej(new Error('計算係を起動できません' + (e.message ? '(' + e.message + ')' : ''))); };
+    w.onerror = (e) => { e.preventDefault(); if (w === pvW) pvW = null; rej(new Error('計算係を起動できません' + (e.message ? '(' + e.message + ')' : ''))); };
     w.onmessage = (e) => {
       const d = e.data;
+      if (d.id !== id) return;
       if (d.type === 'progress') onProgress(d.ratio);
       else if (d.type === 'done') res(d.results);
       else if (d.type === 'error') rej(new Error(d.message));
@@ -305,7 +394,7 @@ function runChain(job, onProgress) {
     w.postMessage(job);
   });
   p.worker = w;
-  p.finally(() => w.terminate()).catch(() => {});
+  if (!keep) p.finally(() => w.terminate()).catch(() => {});
   return p;
 }
 function chainStatus(text, ratio) {
@@ -316,7 +405,7 @@ function chainStatus(text, ratio) {
 let cleaned = Promise.resolve();
 // 試聴の計算を止める(画面を離れる・別のカセット・作る・録音のとき)
 export function cancelPreview() {
-  if (PV.worker) PV.worker.terminate();
+  if (PV.worker) { PV.worker.terminate(); if (PV.worker === pvW) pvW = null; }
   PV.worker = null; PV.wait = null; PV.wkey = '';
   chainStatus(PV.key && E.take ? '加工後 ' + fmtSec(PV.frames / E.take.sampleRate) : '');
 }
@@ -325,7 +414,7 @@ async function ensurePreview() {
   const key = pvKey();
   if (PV.key === key && PV.file) return true;
   if (PV.wkey === key && PV.wait) return PV.wait;
-  if (PV.worker) { PV.worker.terminate(); PV.worker = null; }
+  if (PV.worker) { PV.worker.terminate(); if (PV.worker === pvW) pvW = null; PV.worker = null; } // 途中のものは止める(覚えた結果も捨てる)
   const t = E.take, sr = t.sampleRate;
   const st = { angle: E.angle, fadeIn: E.fadeIn, fadeOut: E.fadeOut, reverse: E.reverse, normalize: E.normalize };
   const name = 'pv' + (++PV.seq);
@@ -333,7 +422,7 @@ async function ensurePreview() {
   const job = chainJob(t, 'preview', [{ outId: name, start: E.trim[0], end: E.trim[1], marks }], st, E.chain);
   if (E.trim[1] - E.trim[0] > CHAIN_MAX_IN * sr) D.toast('チェーンは区間の頭' + CHAIN_MAX_IN / 60 + '分にかかります', 3500);
   chainStatus('加工を計算中… 0%', 0);
-  const pr = runChain(job, (r) => { if (PV.wkey === key) chainStatus('加工を計算中… ' + Math.round(r * 100) + '%', r); });
+  const pr = runChain(job, (r) => { if (PV.wkey === key) chainStatus('加工を計算中… ' + Math.round(r * 100) + '%', r); }, true);
   PV.worker = pr.worker; PV.wkey = key;
   PV.wait = pr.then(async (results) => {
     if (PV.wkey !== key) return false;
@@ -363,7 +452,8 @@ async function sweepPreview(keep) {
 async function startPreview(rel) {
   const my = ++playSeq;
   E.playing = true; E.pvPending = true;
-  $('e-play').textContent = '止める';
+  D.holdScreen(true, 'play');
+  setPlayKey(true);
   let ok = false;
   try { ok = await ensurePreview(); } catch (e) { ok = false; }
   if (my !== playSeq) return;
@@ -407,9 +497,9 @@ function chainChanged() {
 }
 function drawFx() {
   const n = activeChain(E.chain).length;
-  $('c-fx').classList.toggle('on', E.fx); $('c-fx').setAttribute('aria-pressed', String(E.fx));
-  $('c-fx').textContent = E.fx ? '加工 オン' : '加工 オフ(素の音)';
+  $('c-fx').setAttribute('aria-pressed', String(E.fx && n > 0));
   $('c-fx').disabled = n === 0;
+  $('c-fxnote').textContent = n === 0 ? '' : E.fx ? 'FX オン(加工を通す)' : 'FX オフ(素の音)';
   $('e-make').textContent = n && E.fx ? 'チェーンをかけて作る' : 'この区間で作る';
 }
 function toggleFx() {
@@ -427,7 +517,9 @@ function stop() {
   if (E.playing) D.stopPlay();
   if (E.pv && PV.key && E.take) chainStatus('加工後 ' + fmtSec(PV.frames / E.take.sampleRate));
   E.playing = false; E.loopKind = ''; E.pv = false; E.pvPending = false;
-  $('e-play').textContent = '再生';
+  if (D) D.holdScreen(false, 'play');
+  drawAll();
+  setPlayKey(false);
   $('e-playhead').hidden = true;
 }
 // ループ中に区間を変えたら、新しい区間で鳴らし直す(指を離したとき)
@@ -454,7 +546,7 @@ export function editTick() {
   const p = D.player.position();
   if (E.pvPending) {
     // 計算中は進み具合を出したまま。ただし素の音を鳴らしているなら、区間の終わりで頭に戻す
-    if (!E.pv && E.playEnd && p >= sec(E.trim[1])) { D.stopPlay(); }
+    if (!E.pv && p >= sec(E.trim[1])) { D.stopPlay(); }
     return E.playing;
   }
   if (E.pv) {
@@ -465,14 +557,24 @@ export function editTick() {
   const f = p * E.take.sampleRate;
   $('e-playhead').hidden = !inView(f);
   $('e-playhead').style.left = pct(f);
-  if (p >= E.playEnd && E.loopKind !== 'seamless') {
+  if (p >= sec(E.trim[1]) && E.loopKind !== 'seamless') { // 終わりのつまみを動かしても、いまの終わりで判定
     if (E.loop) { D.stopPlay(); startPlay(E.trim[0]); } // 長い区間のループ: すぐ止めて頭に戻る
-    else stop();
+    else { stop(); E.cursor = E.trim[0]; drawAll(); } // 次の再生は区間の頭から
   }
   return E.playing;
 }
+// ほかのアプリの音・イヤホンを抜いたなどで止められたとき
+window.addEventListener('field-play-break', (e) => {
+  if (!E.playing) return;
+  stop();
+  D.toast(e.detail === 'error' ? '再生できませんでした(読み込みに失敗)' : '再生が止められました(ほかの音やイヤホンの抜き差し)', 3500);
+});
 document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); }); // 画面が消えると終わりの判定ができないため
-export function leaveEdit() { stop(); cancelPreview(); return saveEdit(true); }
+export function leaveEdit() {
+  stop(); cancelPreview();
+  if (pvW) { pvW.terminate(); pvW = null; } // 覚えた途中結果のメモリを返す(録音に回す)
+  return saveEdit(true);
+}
 
 // ---------- 波形とつまみの操作 ----------
 function frameAt(clientX) {
@@ -498,7 +600,7 @@ function follow(idx) {
 function bindTabs() {
   const row = $('e-tabs');
   let drag = null;
-  const scaleFor = (dy) => (dy < 50 ? 1 : dy < 110 ? 0.25 : 0.0625);
+  const scaleFor = (dy) => (dy < 70 ? 1 : dy < 130 ? 0.25 : 0.0625);
   row.addEventListener('pointerdown', (e) => {
     if (drag || !E.take) return;
     const r = $('e-editor').getBoundingClientRect();
@@ -506,13 +608,15 @@ function bindTabs() {
     let idx = Math.abs(e.clientX - xs[0]) <= Math.abs(e.clientX - xs[1]) ? 0 : 1;
     if (Math.abs(xs[0] - xs[1]) < 2) idx = e.clientX < xs[0] ? 0 : 1; // 重なっているときは、触った側
     E.pick = idx;
-    drag = { id: e.pointerId, idx, x: e.clientX, y: e.clientY, base: E.trim[idx], lastX: e.clientX, acc: 0, lastScale: 1 };
+    drag = { id: e.pointerId, idx, x: e.clientX, y: e.clientY, base: E.trim[idx], lastX: e.clientX, acc: 0, lastScale: 1, t0: Date.now(), moved: false };
     row.setPointerCapture(e.pointerId);
     drawAll();
   });
   row.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const r = $('e-editor').getBoundingClientRect();
+    if (!drag.moved && Math.abs(e.clientX - drag.x) < 6 && Math.abs(e.clientY - drag.y) < 6) return;
+    drag.moved = true;
     const sc = scaleFor(e.clientY - drag.y);
     drag.acc += (e.clientX - drag.lastX) * sc; // 細かさが変わっても、つまみが跳ねないように積み上げる
     drag.lastX = e.clientX;
@@ -522,6 +626,8 @@ function bindTabs() {
   });
   const end = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
+    // 動かさずに触っただけなら、近いつまみをその位置へ
+    if (!drag.moved && e.type === 'pointerup' && Date.now() - drag.t0 < 400) setTrim(drag.idx, frameAt(e.clientX));
     const changed = E.trim[drag.idx] !== drag.base;
     drag = null; E.scale = 1;
     drawAll();
@@ -566,12 +672,7 @@ function bindWave() {
   ed.addEventListener('pointerup', end);
   ed.addEventListener('pointercancel', end);
   ed.addEventListener('lostpointercapture', end);
-  $('e-over').addEventListener('click', (e) => {
-    if (!E.take) return;
-    const r = $('e-over').getBoundingClientRect();
-    const c = ((e.clientX - r.left) / r.width) * E.take.frames, span = E.view[1] - E.view[0];
-    setView(c - span / 2, c + span / 2);
-  });
+
 }
 function tapAt(clientX) {
   const f = frameAt(clientX);
@@ -752,6 +853,7 @@ async function delTake() {
 function bind() {
   $('e-back').onclick = () => D.go('shelf');
   bindWave();
+  bindRuler();
   bindTabs();
   bindFine();
   $('e-z-all').onclick = () => setView(0, E.take.frames);
@@ -759,6 +861,7 @@ function bind() {
   $('e-z-in').onclick = () => zoom(0.25);
   $('e-z-out').onclick = () => zoom(4);
   $('e-play').onclick = play;
+  $('e-stop').onclick = stopKey;
   $('e-loop').onclick = toggleLoop;
   $('e-addmark').onclick = addMark;
   $('e-delmark').onclick = delMark;

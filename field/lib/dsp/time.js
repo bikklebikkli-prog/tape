@@ -20,40 +20,67 @@ export function pitch(planes, P, ctx) {
 }
 
 // 伸縮(Paulstretch 系)。周波数ごとの大きさを残し、位相をばらばらにして長く引き延ばす
+// 速くするため: 実数の信号2つ(左右、またはモノの隣り合う2枠)を1回の複素FFTでまとめて計算する
+const PH = 4096, PHC = new Float64Array(PH), PHS = new Float64Array(PH);
+for (let i = 0; i < PH; i++) { PHC[i] = Math.cos((2 * Math.PI * i) / PH); PHS[i] = Math.sin((2 * Math.PI * i) / PH); }
 export function stretch(planes, P, ctx) {
   const { sr } = ctx, n = lenOf(planes), C = planes.length;
   let W = Math.pow(2, Math.round(Math.log2(Math.max(256, P.win * sr))));
   W = Math.min(W, 1 << 17);
-  const H = W >> 2; // 出力の進み
+  const H = W >> 1; // 出力の進み(半分ずつ重ねる)
   const outLen = Math.min(Math.round(n * P.factor), Math.round(P.maxLen * sr), ctx.maxOut);
   const out = planesOf(C, outLen + W);
   const win = new Float32Array(W);
   for (let i = 0; i < W; i++) { const x = (2 * i) / (W - 1) - 1; win[i] = Math.pow(Math.max(0, 1 - x * x), 1.25); }
   // 大きさの補正: 位相がばらばらの枠どうしは、足すと2乗で効く
   let w2 = 0; for (let i = 0; i < W; i++) w2 += win[i] * win[i];
-  const wsum = (w2 / W) * Math.sqrt(W / H);
-  const re = new Float64Array(W), im = new Float64Array(W), ph = new Float64Array(W);
+  const norm = 1 / ((w2 / W) * Math.sqrt(W / H));
+  const re = new Float64Array(W), im = new Float64Array(W), N2 = W >> 1;
+  const phA = new Uint16Array(N2 + 1), phB = new Uint16Array(N2 + 1);
   const r = ctx.rng;
   const frames = Math.ceil(outLen / H) + 3;
-  for (let f = -1; f < frames; f++) { // 頭と終わりも重なりがそろうよう、前後に1枠ずつ多く
-    let inPos = Math.floor((Math.max(0, f) * H) / P.factor) - (W >> 1);
-    if (n >= W) inPos = Math.max(0, Math.min(n - W, inPos)); // 端でも窓いっぱいに音が入るように
-    for (let k = 0; k < W; k++) ph[k] = r() * 2 * Math.PI; // 左右で同じ位相(広がりすぎないように)
-    for (let c = 0; c < C; c++) {
-      const x = planes[c];
-      for (let i = 0; i < W; i++) { const j = inPos + i; re[i] = j >= 0 && j < n ? x[j] * win[i] : 0; im[i] = 0; }
-      fft(re, im, false);
-      for (let k = 0; k <= W >> 1; k++) {
-        const mag = Math.hypot(re[k], im[k]);
-        re[k] = mag * Math.cos(ph[k]); im[k] = mag * Math.sin(ph[k]);
-        if (k > 0 && k < W >> 1) { re[W - k] = re[k]; im[W - k] = -im[k]; }
-      }
-      im[0] = 0; im[W >> 1] = 0;
-      fft(re, im, true);
-      const y = out[c], o = f * H - (W >> 1);
-      for (let i = 0; i < W; i++) { const j = o + i; if (j >= 0 && j < y.length) y[j] += (re[i] * win[i]) / wsum; }
+  const inAt = (f) => {
+    let p = Math.floor((Math.max(0, f) * H) / P.factor) - (W >> 1);
+    if (n >= W) p = Math.max(0, Math.min(n - W, p)); // 端でも窓いっぱいに音が入るように
+    return p;
+  };
+  // 計算の単位(枠, チャンネル)を2つずつ組にする。ステレオは左右、モノは隣の枠
+  const units = [];
+  for (let f = -1; f < frames; f++) for (let c = 0; c < C; c++) units.push([f, c]);
+  let lastF = null;
+  for (let u = 0; u < units.length; u += 2) {
+    const [fa, ca] = units[u], ub = units[u + 1], fb = ub ? ub[0] : null, cb = ub ? ub[1] : 0;
+    // 枠ごとの位相(左右で同じ)
+    if (fa !== lastF) { for (let k = 0; k <= N2; k++) phA[k] = (r() * PH) | 0; lastF = fa; }
+    if (fb !== null && fb !== fa) { for (let k = 0; k <= N2; k++) phB[k] = (r() * PH) | 0; lastF = fb; }
+    const pb = fb === fa ? phA : phB;
+    const xa = planes[ca], pa0 = inAt(fa), xb = ub ? planes[cb] : null, pb0 = ub ? inAt(fb) : 0;
+    for (let i = 0; i < W; i++) {
+      const ja = pa0 + i; re[i] = ja >= 0 && ja < n ? xa[ja] * win[i] : 0;
+      if (xb) { const jb = pb0 + i; im[i] = jb >= 0 && jb < n ? xb[jb] * win[i] : 0; } else im[i] = 0;
     }
-    if ((f & 15) === 0) ctx.progress(Math.max(0, f) / frames);
+    fft(re, im, false);
+    // 2つの信号のスペクトルに分けて、大きさだけ残して位相を入れ替え、また1つにまとめる
+    for (let k = 0; k <= N2; k++) {
+      const m = k === 0 ? 0 : W - k;
+      const zr = re[k], zi = im[k], wr = re[m], wi = im[m];
+      const ar = (zr + wr) / 2, ai = (zi - wi) / 2, br = (zi + wi) / 2, bi = (wr - zr) / 2;
+      let ma = Math.sqrt(ar * ar + ai * ai), mb = Math.sqrt(br * br + bi * bi);
+      let cA = PHC[phA[k]], sA = PHS[phA[k]], cB = PHC[pb[k]], sB = PHS[pb[k]];
+      if (k === 0 || k === N2) { sA = 0; sB = 0; cA = cA < 0 ? -1 : 1; cB = cB < 0 ? -1 : 1; }
+      const yar = ma * cA, yai = ma * sA, ybr = mb * cB, ybi = mb * sB;
+      // Y[k] = YA[k] + i YB[k]、Y[N-k] = conj(YA[k]) + i conj(YB[k])
+      re[k] = yar - ybi; im[k] = yai + ybr;
+      if (k !== 0 && k !== N2) { re[W - k] = yar + ybi; im[W - k] = -yai + ybr; }
+    }
+    fft(re, im, true);
+    const ya = out[ca], oa = fa * H - (W >> 1);
+    for (let i = 0; i < W; i++) { const j = oa + i; if (j >= 0 && j < ya.length) ya[j] += re[i] * win[i] * norm; }
+    if (ub) {
+      const yb = out[cb], ob = fb * H - (W >> 1);
+      for (let i = 0; i < W; i++) { const j = ob + i; if (j >= 0 && j < yb.length) yb[j] += im[i] * win[i] * norm; }
+    }
+    if ((u & 31) === 0) ctx.progress(u / units.length);
   }
   const res = out.map((y) => y.slice(0, outLen));
   edgeFade(res, Math.round(sr * 0.01));

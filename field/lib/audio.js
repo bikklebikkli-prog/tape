@@ -138,6 +138,14 @@ export class Player {
     this.onEnd = null;
     this.loop = null; this.loopToken = 0;
     this.el.onended = () => { this.release(); if (this.onEnd) this.onEnd(); };
+    // 自分で止めたのではない一時停止・エラー(音の取り合い、イヤホンを抜いたなど)
+    const broke = (why) => {
+      if (!this.url || this.stopping || this.el.ended) return;
+      this.release();
+      window.dispatchEvent(new CustomEvent('field-play-break', { detail: why }));
+    };
+    this.el.onpause = () => broke('pause');
+    this.el.onerror = () => broke('error');
   }
   async playFile(file, { sampleRate, channels }, from = 0) {
     this.stop();
@@ -195,7 +203,7 @@ export class Player {
       this.loop.src.disconnect();
       this.loop = null; looping = false; idleCtx();
     }
-    if (this.url) { this.el.pause(); this.release(); }
+    if (this.url) { this.stopping = true; this.el.pause(); this.stopping = false; this.release(); }
   }
   release() {
     if (this.url) { URL.revokeObjectURL(this.url); this.url = null; }

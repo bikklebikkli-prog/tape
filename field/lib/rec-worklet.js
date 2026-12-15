@@ -29,8 +29,14 @@ class FieldRecorder extends AudioWorkletProcessor {
     const len = input[0].length;
     for (let c = 0; c < input.length; c++) this.buf[c].set(input[c], this.n);
     this.n += len;
-    const x0 = input[0];
-    for (let i = 0; i < len; i++) { const a = x0[i] < 0 ? -x0[i] : x0[i]; this.lvSum += a * a; if (a > this.lvPeak) this.lvPeak = a; }
+    // 大きさ: rms は左、ピークは左右それぞれ(液晶のメーター用)
+    const x0 = input[0], x1 = input[1] || input[0];
+    let pl = this.lvPL || 0, pr = this.lvPR || 0;
+    for (let i = 0; i < len; i++) {
+      const a = x0[i] < 0 ? -x0[i] : x0[i], b = x1[i] < 0 ? -x1[i] : x1[i];
+      this.lvSum += a * a; if (a > pl) pl = a; if (b > pr) pr = b;
+    }
+    this.lvPL = pl; this.lvPR = pr; this.lvPeak = Math.max(pl, pr);
     this.lvN += len;
   }
   process(inputs) {
@@ -45,8 +51,8 @@ class FieldRecorder extends AudioWorkletProcessor {
     }
     if (!has) return true;
     if (this.lvN >= 2048) {
-      this.port.postMessage({ type: 'level', rms: Math.sqrt(this.lvSum / this.lvN), peak: this.lvPeak });
-      this.lvSum = 0; this.lvPeak = 0; this.lvN = 0;
+      this.port.postMessage({ type: 'level', rms: Math.sqrt(this.lvSum / this.lvN), peak: this.lvPeak, peakL: this.lvPL, peakR: this.lvPR });
+      this.lvSum = 0; this.lvPeak = 0; this.lvPL = 0; this.lvPR = 0; this.lvN = 0;
     }
     if (this.n + 128 > this.size) this.flush();
     return true;

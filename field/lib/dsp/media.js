@@ -1,6 +1,15 @@
 // 媒体(橙): テープ。録る側の汚れ(飽和・帯域・揺れ)と、再生する側の汚れ(ドロップアウト・ヒス・転写)を、世代の数だけ重ねる
 // 値(0〜1)は chain.js の resolve() で劣化度から埋まっている
-import { biquad, smoothNoise, planesOf, lenOf, edgeFade, kernel, readAt } from './util.js';
+import { biquad, filterArr, smoothNoise, planesOf, lenOf, edgeFade, kernel, readAt } from './util.js';
+
+// 速い tanh(誤差は小さく、音の違いは聞き分けられない程度)
+const tanh = (x) => (x > 3 ? 1 : x < -3 ? -1 : (x * (27 + x * x)) / (27 + 9 * x * x));
+// 4点の三次補間(揺れは小さなずれなので、これで十分)
+function cubicAt(x, pos) {
+  const i = Math.floor(pos), t = pos - i, n = x.length;
+  const a = x[i - 1] || 0, b = i >= 0 && i < n ? x[i] : 0, c = x[i + 1] || 0, d = x[i + 2] || 0;
+  return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+}
 
 export function tape(planes, P, ctx) {
   const gens = Math.max(1, Math.min(10, Math.round(P.gens || 1)));
@@ -33,9 +42,16 @@ function generation(planes, P, ctx, g, progress) {
   const wowDepth = wow * 0.006 * sr, flutDepth = flut * 0.0004 * sr; // 最大 6ms と 0.4ms のゆらぎ
   // ゆらぎは先に作って、左右で共有する
   const mod = new Float32Array(n), moving = wowDepth + flutDepth > 0.01;
-  if (moving) for (let i = 0; i < n; i++) {
-    const t = i / sr;
-    mod[i] = wowDepth * (0.6 * Math.sin(2 * Math.PI * wowF * t + ph0) + 0.4 * wowNoise()) + flutDepth * (0.7 * Math.sin(2 * Math.PI * flutF * t + ph1) + 0.3 * flutNoise());
+  if (moving) {
+    // 正弦は回転で作る(1サンプルごとに sin を計算しない)
+    const wc = Math.cos((2 * Math.PI * wowF) / sr), ws = Math.sin((2 * Math.PI * wowF) / sr), fc = Math.cos((2 * Math.PI * flutF) / sr), fs = Math.sin((2 * Math.PI * flutF) / sr);
+    let wx = Math.cos(ph0), wy = Math.sin(ph0), fx = Math.cos(ph1), fy = Math.sin(ph1);
+    for (let i = 0; i < n; i++) {
+      mod[i] = wowDepth * (0.6 * wy + 0.4 * wowNoise()) + flutDepth * (0.7 * fy + 0.3 * flutNoise());
+      let t = wx * wc - wy * ws; wy = wx * ws + wy * wc; wx = t;
+      t = fx * fc - fy * fs; fy = fx * fs + fy * fc; fx = t;
+      if ((i & 4095) === 0) { const a = Math.hypot(wx, wy), b = Math.hypot(fx, fy); wx /= a; wy /= a; fx /= b; fy /= b; } // ずれ直し
+    }
   }
   // ---- ドロップアウト: いつ・どれだけ落ちるか ----
   const env = new Float32Array(n).fill(1);
@@ -61,31 +77,28 @@ function generation(planes, P, ctx, g, progress) {
   const humLv = hiss > 0.4 ? Math.pow(10, (-80 + (hiss - 0.4) * 60) / 20) : 0;
   const printLv = print * 0.12, printD = Math.round((P.delay || 1) * sr);
   const out = planesOf(C, n);
-  const K = kernel(1);
   for (let c = 0; c < C; c++) {
     const x = planes[c], y = out[c];
-    const shelf = biquad('low', 90, sr, 0.7, low), lp1 = biquad('lp', lpF, sr, 0.6), lp2 = biquad('lp', lpF * 1.15, sr, 0.5), hp = biquad('hp', hpF, sr, 0.7);
+    const lp1 = biquad('lp', lpF, sr, 0.6), lp2 = biquad('lp', lpF * 1.15, sr, 0.5), hp = biquad('hp', hpF, sr, 0.7);
     // 圧縮(過入力のとき)
     let envF = 0;
     const att = Math.exp(-1 / (0.003 * sr)), rel = Math.exp(-1 / (0.12 * sr)), thr = 0.35, comp = Math.max(0, sat - 0.55) * 2;
     // 録る側
-    const rec = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      let v = x[i];
-      const a = Math.abs(v);
+    // 段ごとに配列をまとめて処理する(速い): 圧縮 → 低域 → 飽和 → こもり → 低域カット
+    const rec = x.slice(), tb = tanh(bias);
+    if (comp > 0) for (let i = 0; i < n; i++) {
+      const v = rec[i], a = v < 0 ? -v : v;
       envF = a > envF ? att * envF + (1 - att) * a : rel * envF + (1 - rel) * a;
-      if (comp > 0 && envF > thr) v *= Math.pow(thr / envF, comp * 0.6);
-      v = shelf(v);
-      v = Math.tanh(drive * v + bias) / norm - Math.tanh(bias) / norm;
-      v = hp(lp2(lp1(v)));
-      rec[i] = v;
+      if (envF > thr) rec[i] = v * Math.pow(thr / envF, comp * 0.6);
     }
+    if (low > 0) filterArr(biquad('low', 90, sr, 0.7, low), rec);
+    for (let i = 0; i < n; i++) { const u = drive * rec[i] + bias; rec[i] = ((u > 3 ? 1 : u < -3 ? -1 : (u * (27 + u * u)) / (27 + 9 * u * u)) - tb) / norm; }
+    filterArr(lp1, rec); filterArr(lp2, rec); filterArr(hp, rec);
     // 再生する側: 揺れ(読み出し位置をゆらす)とドロップアウト
-    for (let i = 0; i < n; i++) y[i] = (moving ? readAt(rec, i + mod[i], K) : rec[i]) * env[i];
+    for (let i = 0; i < n; i++) y[i] = (moving ? cubicAt(rec, i + mod[i]) : rec[i]) * env[i];
     // 転写: 少し前と後に、薄くこもった影
     if (printLv > 0.001 && printD < n) {
-      const sh = biquad('lp', 2500, sr, 0.7), pre = new Float32Array(n);
-      for (let i = 0; i < n; i++) pre[i] = sh(rec[i]);
+      const pre = filterArr(biquad('lp', 2500, sr, 0.7), rec.slice());
       for (let i = 0; i < n; i++) {
         let v = 0;
         if (i + printD < n) v += pre[i + printD] * printLv * 0.6; // 前に出る影(プリエコー)
@@ -98,10 +111,21 @@ function generation(planes, P, ctx, g, progress) {
   // ヒス・ハム(左右で少し違うヒス)
   if (hissLv > 0 || humLv > 0) {
     for (let c = 0; c < C; c++) {
-      const y = out[c], hh = biquad('hp', 1800, sr, 0.5), mains = 60;
-      for (let i = 0; i < n; i++) {
-        const t = i / sr;
-        y[i] += hh(r() * 2 - 1) * hissLv * 2 + humLv * (Math.sin(2 * Math.PI * mains * t) + 0.5 * Math.sin(2 * Math.PI * mains * 3 * t) + 0.25 * Math.sin(2 * Math.PI * mains * 5 * t));
+      const y = out[c], hh = biquad('hp', 1800, sr, 0.5), h2 = hissLv * 2;
+      if (hissLv > 0) {
+        const nz = new Float32Array(n);
+        for (let i = 0; i < n; i++) nz[i] = r() * 2 - 1;
+        filterArr(hh, nz);
+        for (let i = 0; i < n; i++) y[i] += nz[i] * h2;
+      }
+      if (humLv > 0) {
+        // ハム(60Hz と倍音)は回転で作る(sin を毎回計算しない)
+        const osc = [1, 3, 5].map((h) => ({ c: Math.cos((2 * Math.PI * 60 * h) / sr), s: Math.sin((2 * Math.PI * 60 * h) / sr), x: 1, y: 0, g: humLv / h }));
+        for (let i = 0; i < n; i++) {
+          let v = 0;
+          for (const o of osc) { const nx = o.x * o.c - o.y * o.s; o.y = o.x * o.s + o.y * o.c; o.x = nx; v += o.y * o.g; }
+          y[i] += v;
+        }
       }
     }
   }

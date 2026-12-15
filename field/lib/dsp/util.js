@@ -104,21 +104,26 @@ export function wsola(planes, factor, sr, progress, maxOut = Infinity) {
   const win = new Float32Array(N);
   for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
   // 位置合わせは左右を混ぜたもので(4つに1つに間引いて速くする)
-  const mono = new Float32Array(n);
-  for (let c = 0; c < C; c++) { const x = planes[c]; for (let i = 0; i < n; i++) mono[i] += x[i] / C; }
-  const at = (i) => (i >= 0 && i < n ? mono[i] : 0);
+  // 前後に余白をつけた混ぜた信号(範囲の確認をせずに速く読む)
+  const PAD = D + N + 16, mono = new Float32Array(n + 2 * PAD);
+  for (let c = 0; c < C; c++) { const x = planes[c]; for (let i = 0; i < n; i++) mono[PAD + i] += x[i] / C; }
+  const maxPos = n + PAD - Hs - 8; // これより後ろは読まない
+  const corr = (a, b, step) => {
+    let s = 0;
+    for (let i = 0; i < Hs; i += step) s += mono[a + i] * mono[b + i];
+    return s;
+  };
   let prev = 0; // 前に選んだ位置
   for (let k = 0, o = 0; o < outLen; k++, o += Hs) {
     const nominal = Math.round(k * Ha);
     let best = nominal;
     if (k > 0) {
-      const target = prev + Hs; // 自然な続き
-      let bestScore = -Infinity;
-      const corr = (d, step) => { let s = 0; for (let i = 0; i < Hs; i += step) s += at(nominal + d + i) * at(target + i); return s; };
-      let bd = 0;
-      for (let d = -D; d <= D; d += 4) { const s = corr(d, 4); if (s > bestScore) { bestScore = s; bd = d; } }
+      const tg = Math.min(maxPos, prev + Hs + PAD); // 自然な続き
+      // 粗く探して(8つおき)、まわりを細かく探す
+      let bestScore = -Infinity, bd = 0;
+      for (let d = -D; d <= D; d += 8) { const a = Math.max(0, Math.min(maxPos, nominal + d + PAD)), sc = corr(a, tg, 8); if (sc > bestScore) { bestScore = sc; bd = d; } }
       bestScore = -Infinity;
-      for (let d = bd - 3; d <= bd + 3; d++) { const s = corr(d, 2); if (s > bestScore) { bestScore = s; best = nominal + d; } }
+      for (let d = bd - 7; d <= bd + 7; d++) { const a = Math.max(0, Math.min(maxPos, nominal + d + PAD)), sc = corr(a, tg, 2); if (sc > bestScore) { bestScore = sc; best = nominal + d; } }
     }
     prev = best;
     for (let c = 0; c < C; c++) {
@@ -131,24 +136,32 @@ export function wsola(planes, factor, sr, progress, maxOut = Infinity) {
   return out.map((y) => { const z = y.slice(0, outLen); for (let i = 0; i < outLen; i++) z[i] /= Math.max(wsum[i], 0.05); return z; });
 }
 
-// ---------- FFT(基数2) ----------
+// ---------- FFT(基数2)。大きさごとに回転の表とビット反転の表を作って使い回す ----------
+const fftTables = new Map();
+function fftTable(n) {
+  let t = fftTables.get(n);
+  if (t) return t;
+  const cos = new Float64Array(n >> 1), sin = new Float64Array(n >> 1), rev = new Uint32Array(n);
+  for (let i = 0; i < n >> 1; i++) { cos[i] = Math.cos((2 * Math.PI * i) / n); sin[i] = Math.sin((2 * Math.PI * i) / n); }
+  const bits = Math.log2(n);
+  for (let i = 0; i < n; i++) { let r = 0; for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); rev[i] = r; }
+  t = { cos, sin, rev };
+  if (fftTables.size > 8) fftTables.clear();
+  fftTables.set(n, t);
+  return t;
+}
 export function fft(re, im, inverse) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
-  }
+  const n = re.length, { cos, sin, rev } = fftTable(n);
+  for (let i = 0; i < n; i++) { const j = rev[i]; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+  const sg = inverse ? 1 : -1;
   for (let len = 2; len <= n; len <<= 1) {
-    const ang = ((inverse ? 2 : -2) * Math.PI) / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    const half = len >> 1, step = n / len;
     for (let i = 0; i < n; i += len) {
-      let cr = 1, ci = 0;
-      for (let k = 0; k < len >> 1; k++) {
-        const a = i + k, b = a + (len >> 1);
-        const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+      for (let k = 0, t = 0; k < half; k++, t += step) {
+        const wr = cos[t], wi = sg * sin[t];
+        const a = i + k, b = a + half;
+        const xr = re[b] * wr - im[b] * wi, xi = re[b] * wi + im[b] * wr;
         re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
-        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
       }
     }
   }
@@ -171,7 +184,17 @@ export function biquad(type, f, sr, q = 0.707, gainDb = 0) {
   let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
   const f1 = (x) => { const y = B0 * x + B1 * x1 + B2 * x2 - A1 * y1 - A2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; };
   f1.reset = () => { x1 = x2 = y1 = y2 = 0; };
+  f1.coef = [B0, B1, B2, A1, A2];
   return f1;
+}
+
+// 配列をまとめてフィルターに通す(1サンプルずつ関数を呼ぶより速い)。その場で書き換える
+export function filterArr(f, x) {
+  const c = f.coef;
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  const B0 = c[0], B1 = c[1], B2 = c[2], A1 = c[3], A2 = c[4];
+  for (let i = 0, n = x.length; i < n; i++) { const v = x[i], y = B0 * v + B1 * x1 + B2 * x2 - A1 * y1 - A2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = y; x[i] = y; }
+  return x;
 }
 
 // 端のプチッを防ぐ短いフェード

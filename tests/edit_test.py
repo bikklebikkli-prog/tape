@@ -35,6 +35,7 @@ MAKE = '''async ([id, secs, created]) => {
   await db.putPeaks(id, pk);
 }'''
 ST = 'window.__field.editState'
+PL = 'window.__field.player'
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
@@ -118,7 +119,7 @@ with sync_playwright() as p:
     page.click('#e-pick button[data-p="1"]'); page.click('.nudge[data-d="0.1"]'); time.sleep(0.6)
     check('区間を変えるとループし直す', page.evaluate('window.__field.player.loop && window.__field.player.loop.dur') and abs(page.evaluate('window.__field.player.loop.dur') - 0.6) < 0.01, page.evaluate('window.__field.player.loop && window.__field.player.loop.dur'))
     page.click('#e-play'); time.sleep(0.2)
-    check('止めると止まる', not page.evaluate('window.__field.player.playing()') and page.text_content('#e-play') == '再生')
+    check('止めると止まる', not page.evaluate('window.__field.player.playing()') and page.text_content('#e-play') == 'PLAY')
     # ループをオフ: 区間の終わりで止まる
     page.click('#e-loop'); page.evaluate(ST + '.cursor = 48000')
     page.click('#e-play'); time.sleep(1.2)
@@ -141,6 +142,62 @@ with sync_playwright() as p:
     page.click('#e-play'); time.sleep(0.3)
     page.click('.tab[data-go=rec]'); time.sleep(0.3)
     check('画面を移ると再生が止まる', not page.evaluate('window.__field.player.playing()'))
+
+    # ---- 0.7.0: 再生が途中で止まる問題・ルーラー・キー ----
+    page.click('.tab[data-go=shelf]'); page.wait_for_selector('.tapebtn')
+    page.locator('.tapebtn[data-id="tk10"]').click(); page.wait_for_selector('#screen-edit:not([hidden])'); time.sleep(0.3)
+    page.evaluate("window.__wl = 0; Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { window.__wl++; const l = new EventTarget(); l.release = async () => {}; return l; } } })")
+    page.evaluate(ST + '.trim = [0, 48000 * 2]'); page.evaluate(ST + '.cursor = 0'); page.evaluate(ST + '.loop = false')
+    page.click('#e-play'); time.sleep(0.4)
+    check('再生中は画面を消さない(wake lock)', page.evaluate('window.__wl') >= 1, page.evaluate('window.__wl'))
+    check('再生中は PAUSE と表示', page.text_content('#e-play') == 'PAUSE')
+    # 再生中に終わりを伸ばすと、古い終わりで止まらない
+    page.click('#e-pick button[data-p="1"]')
+    for _ in range(30): page.click('.nudge[data-d="0.1"]')
+    time.sleep(2.2)
+    check('終わりを伸ばすと、そのまま鳴り続ける', page.evaluate(PL + '.playing()') and page.evaluate(PL + '.position()') > 2.1, page.evaluate(PL + '.position()'))
+    # 一時停止 → 続きから
+    page.click('#e-play'); pos = page.evaluate(ST + '.cursor') / 48000
+    check('PAUSE で止めた位置を覚える', 2.0 < pos < 5.0, pos)
+    page.click('#e-play'); time.sleep(0.3)
+    check('PLAY で続きから', page.evaluate(PL + '.position()') >= pos - 0.05, page.evaluate(PL + '.position()'))
+    page.click('#e-stop'); time.sleep(0.2)
+    check('STOP で止めて区間の頭へ', not page.evaluate(PL + '.playing()') and page.evaluate(ST + '.cursor') == page.evaluate(ST + '.trim[0]'))
+    # ほかの音に止められたら、止まったと分かる
+    page.click('#e-play'); time.sleep(0.3)
+    page.evaluate(PL + '.el.pause()'); time.sleep(0.3)
+    check('外から止められたら止まった表示に', not page.evaluate(ST + '.playing') and page.text_content('#e-play') == 'PLAY' and '止められました' in page.text_content('#toast'), page.text_content('#toast'))
+    # ルーラー: 目盛りがあり、触った位置へ
+    check('ルーラーに目盛りの数字', page.locator('#e-ticks b').count() >= 3, page.locator('#e-ticks b').count())
+    page.evaluate(ST + '.trim = [0, 480000]'); page.evaluate("window.__field.editState.view = [0, 480000]")
+    page.click('#e-pick button[data-p="0"]'); page.click('.nudge[data-d="0.01"]')  # 描き直し
+    rb = page.locator('#e-ruler').bounding_box()
+    page.mouse.click(rb['x'] + rb['width'] * 0.5, rb['y'] + rb['height'] / 2)
+    cur = page.evaluate(ST + '.cursor') / 48000
+    check('ルーラーを触るとその位置へ', 4.6 < cur < 5.4, cur)
+    page.click('#e-loop')
+    check('ループ中は区間の上に LOOP の帯', not page.is_hidden('#e-loopbar') and page.evaluate("document.getElementById('e-editor').classList.contains('looping')"))
+    page.click('#e-loop')
+    # 全体の帯を引くと表示が動く(拡大中)
+    page.click('#e-z-in'); time.sleep(0.2)
+    v = page.evaluate(ST + '.view'); ob = page.locator('#e-over').bounding_box()
+    vc = ob['x'] + ob['width'] * ((v[0] + v[1]) / 2 / 480000)
+    page.mouse.move(vc, ob['y'] + 10); page.mouse.down(); page.mouse.move(vc + ob['width'] * 0.3, ob['y'] + 10, steps=5); page.mouse.up()
+    v2 = page.evaluate(ST + '.view')
+    check('全体の帯を引くと表示が動く', v2[0] - v[0] > 480000 * 0.25, (v, v2))
+    page.click('#e-z-all')
+    # 始/終の帯をタップすると近いつまみがその位置へ
+    tb = page.locator('#e-tabs').bounding_box(); eb = page.locator('#e-editor').bounding_box()
+    page.mouse.click(eb['x'] + eb['width'] * 0.8, tb['y'] + tb['height'] / 2)
+    t1 = page.evaluate(ST + '.trim[1]') / 48000
+    check('帯をタップすると近いつまみがその位置へ', 7.6 < t1 < 8.4, t1)
+    # 印を選ぶと MARK が ×MARK に
+    page.click('#e-addmark'); time.sleep(0.1)
+    check('印を選ぶと ×MARK に変わる', page.is_hidden('#e-addmark') and not page.is_hidden('#e-delmark'))
+    page.click('#e-delmark')
+    check('×MARK で消すと MARK に戻る', not page.is_hidden('#e-addmark') and page.is_hidden('#e-delmark'))
+    check('キーは画面の下に固定', page.evaluate("getComputedStyle(document.getElementById('e-deck')).position") == 'fixed')
+    page.screenshot(path='/tmp/edit_deck.png')
 
     check('エラーなし', not errors, errors)
     b.close()

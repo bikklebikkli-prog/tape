@@ -167,7 +167,7 @@ with sync_playwright() as p:
     check('チェーンをかけて1本できる', len(made) == 1 and made[0]['recipe']['chain'] and len(made[0]['recipe']['chain']) == 3, [(x['code'], x['frames']) for x in made])
     # 加工オフで作ると、ただの切り出し
     page.click('#c-fx')
-    check('加工オフなら「この区間で作る」', page.text_content('#e-make') == 'この区間で作る')
+    check('加工オフなら「この区間で作る」', page.text_content('#e-make') == 'この区間で作る' and page.get_attribute('#c-fx', 'aria-pressed') == 'false')
     page.click('#e-make')
     for _ in range(100):
         if len([x for x in page.evaluate('window.__field.listTakes()') if x.get('parent') == 'tk1']) == 2: break

@@ -7,7 +7,7 @@ import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
 import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob, cancelPreview } from './edit.js';
 import { initDub, openDub, dubState, resolveDest, fileName } from './dub.js';
 
-export const VERSION = 'field-0.6.2';
+export const VERSION = 'field-0.7.0';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();
@@ -27,8 +27,10 @@ function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 // 画面を消さない(欲しい状態をフラグで持ち、取り合いを防ぐ)
 let wakeWant = false, wakeLock = null, wakeBusy = false;
-async function holdScreen(on) {
-  wakeWant = on;
+const wakeWhy = new Set();
+async function holdScreen(on, why = 'rec') {
+  if (on) wakeWhy.add(why); else wakeWhy.delete(why);
+  wakeWant = wakeWhy.size > 0;
   if (wakeBusy || !('wakeLock' in navigator)) return;
   wakeBusy = true;
   try {
@@ -81,37 +83,64 @@ function setMode(mode) {
   $('rec-label').setAttribute('fill', v.label);
   $('rec-stripe').setAttribute('fill', v.stripe);
   $('rec-tapename').textContent = v.name;
+  $('rec-mode').textContent = mode === 'mat' ? '素材' : '端末の色';
+  if (S.phase === 'idle') idleFormat();
   for (const m of ['mat', 'phone']) {
     $('mode-' + m).classList.toggle('on', mode === m);
     $('mode-' + m).setAttribute('aria-pressed', String(mode === m));
   }
 }
-$('mode-mat').onclick = () => setMode('mat');
-$('mode-phone').onclick = () => setMode('phone');
+$('mode-mat').onclick = () => { if (!S.hold) setMode('mat'); };
+$('mode-phone').onclick = () => { if (!S.hold) setMode('phone'); };
+// 液晶: 形式の行(録音前は見込み)
+// 番号は液晶とカセットのラベルの両方に
+function setCode(c) { $('rec-code').textContent = c; $('rec-code2').textContent = c; }
+function idleFormat() { $('rec-input').textContent = (S.lastRate ? S.lastRate / 1000 : 48) + 'kHz · 32bit float · ' + (S.mode === 'mat' ? '処理オフで録る' : '処理ありで録る'); }
+// 液晶: 残り時間(空き容量から。目安)
+async function showRemain(ch = 1, sr = S.lastRate || 48000) {
+  try {
+    const e = await navigator.storage.estimate();
+    const free = Math.max(0, (e.quota || 0) - (e.usage || 0)), s = Math.floor(free / (sr * ch * 4));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+    $('rec-remain').textContent = '残 ' + h + ':' + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0');
+  } catch (err) { $('rec-remain').textContent = '残 —'; }
+}
+// HOLD: キーを効かなくする(ポケットの中で誤って押さないように)
+$('key-hold').onclick = () => {
+  S.hold = !S.hold;
+  $('key-hold').setAttribute('aria-pressed', String(S.hold));
+  $('rec-holdtag').hidden = !S.hold;
+  $('rec-body').classList.toggle('held', S.hold);
+  if (navigator.vibrate) navigator.vibrate(15);
+};
 
 async function showNextCode() {
   if (S.phase !== 'idle') return;
   try {
     const takes = await listTakes();
-    if (S.phase === 'idle') $('rec-code').textContent = nextCode(takes.map((t) => t.code), new Date());
+    if (S.phase === 'idle') setCode(nextCode(takes.map((t) => t.code), new Date()));
   } catch (e) { /* 表示だけなので無視 */ }
 }
 
 function setArmed(on) {
   S.armed = on;
+  $('rec-led').classList.toggle('armed', on && S.phase === 'idle');
   $('key-rec').classList.toggle('armed', on);
   $('key-rec').setAttribute('aria-pressed', String(on));
   if (S.phase === 'idle') setStatus(on ? 'PLAY を押すと録音開始' : '待機中', false);
 }
 function setStatus(text, live) {
   const s = $('rec-status');
-  s.textContent = text; s.classList.toggle('on', !!live);
+  s.textContent = (live ? (text.startsWith('再生') ? '▶ ' : '● ') : (S.armed ? '‖ ' : '■ ')) + text; s.classList.toggle('on', !!live);
+  $('rec-lcd').classList.toggle('lit', !!live);
 }
 function setRecUi(on) {
   $('key-rec').classList.toggle('live', on);
+  $('rec-led').classList.toggle('live', on); $('rec-led').classList.remove('armed');
+  if (on) { S.clip = [false, false]; S.pk = [0, 0]; S.hold2 = [0, 0, 0, 0]; $('clip-l').classList.remove('on'); $('clip-r').classList.remove('on'); }
   $('rec-cassette').classList.toggle('spin', on);
   $('mode-mat').disabled = $('mode-phone').disabled = on;
-  if (!on) { $('rec-time').textContent = '00:00'; $('rec-input').textContent = '入力:—'; }
+  if (!on) { $('rec-time').textContent = '00:00'; idleFormat(); showRemain(); for (const id of ['m-l', 'm-r']) $(id).style.width = '0%'; for (const id of ['mh-l', 'mh-r']) $(id).style.opacity = 0; }
 }
 
 async function startRec() {
@@ -143,7 +172,7 @@ async function startRec() {
     };
     await putTake(take);
     sess.take = take;
-    $('rec-code').textContent = code;
+    setCode(code);
     const info = await recorder.start({ id, mode: S.mode }, {
       onError: (e) => { toast('書き込みでエラー: ' + errText(e), 5000); stopRec(); },
       onEnded: () => stopRec('マイクが使えなくなったので'),
@@ -151,7 +180,9 @@ async function startRec() {
     });
     Object.assign(take, { sampleRate: info.sampleRate, channels: info.channels, deviceLabel: info.deviceLabel, processingOff: info.processingOff });
     await putTake(take);
-    $('rec-input').textContent = '入力:' + (S.mode === 'mat' ? (info.processingOff ? '処理オフ' : '処理が残る可能性') : '処理あり') + ' · ' + (info.channels === 2 ? 'ステレオ' : 'モノ');
+    S.lastRate = info.sampleRate;
+    $('rec-input').textContent = (info.sampleRate / 1000) + 'kHz · 32bit float · ' + (info.channels === 2 ? 'ST' : 'MONO') + ' · ' + (S.mode === 'mat' ? (info.processingOff ? '処理オフ' : '処理が残る可能性') : '処理あり');
+    showRemain(info.channels, info.sampleRate);
     if (sess.cancel || document.visibilityState === 'hidden') throw new Error(CANCELLED);
     S.phase = 'recording';
     holdScreen(true);
@@ -256,6 +287,7 @@ function renderMarks() {
 const recKey = $('key-rec');
 let pressTimer = 0, skipClick = false;
 recKey.addEventListener('pointerdown', (e) => {
+  if (S.hold) return;
   primeCtx();
   skipClick = false;
   if (S.phase !== 'idle') return;
@@ -269,11 +301,14 @@ recKey.addEventListener('pointercancel', () => { cancelPress(); skipClick = true
 recKey.addEventListener('click', (e) => {
   if (skipClick && e.detail !== 0) { skipClick = false; return; }
   skipClick = false;
+  if (S.hold) { holdToast(); return; }
   if (S.phase === 'idle') setArmed(!S.armed);
 });
+function holdToast() { toast('HOLD 中です(右の HOLD で解除)'); }
 recKey.addEventListener('contextmenu', (e) => e.preventDefault());
 
 $('key-play').onclick = async () => {
+  if (S.hold) return holdToast();
   if (S.armed) { primeCtx(); return startRec(); }
   if (S.phase !== 'idle') return;
   if (player.playing()) { stopPlay(); setStatus('待機中', false); return; }
@@ -283,15 +318,16 @@ $('key-play').onclick = async () => {
   if (ok) setStatus('再生中 ' + last.code, true);
 };
 $('key-stop').onclick = () => {
+  if (S.hold) return holdToast();
   if (S.phase === 'recording' || S.phase === 'starting') return stopRec();
   stopPlay(); setArmed(false);
 };
-$('key-mark').onclick = addMark;
+$('key-mark').onclick = () => { if (S.hold) return holdToast(); addMark(); };
 
 // 画面を離れたら、録音を止めて保存する(画面の裏で録音が止まって途切れるのを防ぐ)
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') stopRec('画面を離れたので録音を止めて');
-  else if (wakeWant) holdScreen(true);
+  else if (wakeWant) holdScreen(true, [...wakeWhy][0]);
 });
 
 // メーターと時間の表示(必要なときだけ動かす)
@@ -310,10 +346,30 @@ function tick(now) {
   S.needle += (target - S.needle) * 0.18;
   needle.style.transform = 'rotate(' + S.needle.toFixed(1) + 'deg)';
   S.level *= 0.9;
+  if (rec) meters(now);
   if (S.phase !== 'idle' || player.playing() || editing || S.needle > -47.6) requestAnimationFrame(tick);
   else ticking = false;
 }
-recorder.onLevel = (lv) => { S.level = Math.max(S.level, lv.rms * 1.4); };
+recorder.onLevel = (lv) => {
+  S.level = Math.max(S.level, lv.rms * 1.4);
+  const l = lv.peakL != null ? lv.peakL : lv.peak, r = lv.peakR != null ? lv.peakR : lv.peak;
+  S.pk = [Math.max((S.pk || [0, 0])[0], l), Math.max((S.pk || [0, 0])[1], r)];
+  for (const [i, v] of [[0, l], [1, r]]) if (v >= 0.999 && S.clip && !S.clip[i]) {
+    S.clip[i] = true; $(i ? 'clip-r' : 'clip-l').classList.add('on'); // 止めるまで消えない
+    const led = $('rec-led'); led.classList.remove('clip'); void led.offsetWidth; led.classList.add('clip');
+  }
+};
+// 液晶のピークメーター(-48〜0dB)。ピークの印は1.5秒残る
+function meters(now) {
+  const pk = S.pk || [0, 0], hold = S.hold2 || (S.hold2 = [0, 0, 0, 0]);
+  for (let i = 0; i < 2; i++) {
+    const db = 20 * Math.log10(pk[i] || 1e-6), u = Math.max(0, Math.min(1, (db + 48) / 48));
+    $(i ? 'm-r' : 'm-l').style.width = (u * 100).toFixed(1) + '%';
+    if (u >= hold[i] || now - hold[i + 2] > 1500) { hold[i] = u; hold[i + 2] = now; }
+    const h = $(i ? 'mh-r' : 'mh-l'); h.style.left = 'calc(' + (hold[i] * 100).toFixed(1) + '% - 2px)'; h.style.opacity = hold[i] > 0 ? 1 : 0;
+    pk[i] *= 0.85;
+  }
+}
 
 // ---------- 棚 ----------
 const YELLOW = [
@@ -495,8 +551,9 @@ function watchUpdates(reg) {
 }
 
 // ---------- 起動 ----------
+idleFormat(); showRemain();
 window.addEventListener('field-db-old', () => toast('新しい版が開かれました。この画面を閉じて開き直してください', 8000));
-initEdit({ toast, errText, go, stopPlay, playTake, playFile: playFileWith, player, kick, showNextCode, isBusy: () => S.phase !== 'idle',
+initEdit({ toast, errText, go, stopPlay, playTake, playFile: playFileWith, player, holdScreen, kick, showNextCode, isBusy: () => S.phase !== 'idle',
   refreshShelf: () => { if (screen === 'shelf') renderShelf(); } });
 initDub({ toast, errText, isBusy: () => S.phase !== 'idle' });
 $('ver').textContent = VERSION;
