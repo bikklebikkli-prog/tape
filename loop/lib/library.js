@@ -27,12 +27,17 @@ export async function loadRegion(take, start, end, rate) {
   const sr = take.sampleRate, ch = take.channels, total = Math.min(take.frames, Math.floor(file.size / (4 * ch)));
   start = Math.max(0, Math.min(total - 1, Math.round(start)));
   end = Math.max(start + 1, Math.min(total, Math.round(end), start + MAX_LOOP * sr));
+  if (end - start < 0.1 * sr) throw new Error('区間が短すぎます(0.1秒以上にしてください)');
   const xf = Math.max(8, Math.min(Math.round(XF * sr), Math.floor((end - start) / 4)));
   // 継ぎ目: 区間の手前(なければ後ろ)の音とクロスフェードする
   const pre = start >= xf, post = !pre && end + xf <= total;
   const a = pre ? start - xf : start, b = post ? end + xf : end;
   let [L, R] = await readFrames(file, ch, a, b);
+  // 速さ(サンプリング周波数)の変換は継ぎ目を作る前に。後で変換すると継ぎ目に小さなクリックが出る
+  let x = xf;
+  if (Math.abs(sr - rate) > 1) { [L, R] = resample([L, R], sr / rate); x = Math.max(4, Math.round((xf * rate) / sr)); }
   const seam = (X) => {
+    const xf = x;
     if (pre) { // [手前xf | 区間]: 区間の終わり xf を、手前の xf と混ぜる → 終わりから頭へ自然につながる
       const y = X.slice(xf), n = y.length;
       for (let i = 0; i < xf; i++) { const u = (i + 0.5) / xf; y[n - xf + i] = y[n - xf + i] * Math.cos((u * Math.PI) / 2) + X[i] * Math.sin((u * Math.PI) / 2); }
@@ -49,7 +54,6 @@ export async function loadRegion(take, start, end, rate) {
     return y;
   };
   L = seam(L); R = seam(R);
-  if (Math.abs(sr - rate) > 1) [L, R] = resample([L, R], sr / rate);
   return { L, R, frames: L.length, seconds: L.length / rate };
 }
 
@@ -59,6 +63,14 @@ export async function nextLoopCode(d = new Date()) {
   const prefix = 'LP_' + dateKey(d) + '_';
   let max = 0;
   for (const t of await listTakes()) if (t.code && t.code.startsWith(prefix)) { const k = parseInt(t.code.slice(prefix.length), 10); if (k > max) max = k; }
+  // まだ棚に入っていない録音(落ちて残ったもの)とも番号がぶつからないように
+  try {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('loop-rec');
+    for await (const [name, h] of dir.entries()) {
+      if (!name.endsWith('.json')) continue;
+      try { const c = JSON.parse(await (await h.getFile()).text()).codeBase || ''; if (c.startsWith(prefix)) { const k = parseInt(c.slice(prefix.length), 10); if (k > max) max = k; } } catch (e) { /* 壊れた情報 */ }
+    }
+  } catch (e) { /* 置き場がまだない */ }
   return prefix + String(max + 1).padStart(3, '0');
 }
 export const STEMS = ['mix', 'L1', 'L2', 'L3', 'L4'];
@@ -73,29 +85,44 @@ async function moveInto(srcDir, name, dstDir, newName) {
   await srcDir.removeEntry(name);
 }
 
-// info: { base, codeBase, sampleRate, createdAt, frames, peaks[5], used[5], memo[5] }
+// info: { base, codeBase, sampleRate, createdAt, peaks[5], used[5], memo[5] }
+// 1本ずつ: ① 棚に「録音中」で登録 → ② ファイルを移す → ③「済み」にする。
+// 途中で落ちても、FIELD の起動時の点検(録音中の復元)か、次に LOOP を開いたときの復元で棚に入る
 export async function shelveRecording(info) {
   const root = await navigator.storage.getDirectory();
   const src = await root.getDirectoryHandle('loop-rec', { create: true });
   const dst = await root.getDirectoryHandle('takes', { create: true });
   const made = [];
+  const has = async (dir, name) => { try { return await (await dir.getFileHandle(name)).getFile(); } catch (e) { return null; } };
   for (let k = 0; k < STEMS.length; k++) {
-    const name = info.base + '_' + STEMS[k] + '.f32';
-    if (!info.used[k] || info.frames <= 0) { await src.removeEntry(name).catch(() => {}); continue; }
-    const id = 'lp' + info.base + '_' + STEMS[k];
-    // FIELD の起動時の掃除が、登録前のファイルを「迷子」と思わないよう、鍵を持って移す
+    const name = info.base + '_' + STEMS[k] + '.f32', id = 'lp' + info.base + '_' + STEMS[k];
+    if (!info.used[k]) { await src.removeEntry(name).catch(() => {}); continue; } // 復元のときは、中身のないものだけがここに来る
     const work = async () => {
-      await moveInto(src, name, dst, id + '.f32');
-      let peaks = info.peaks && info.peaks[k];
-      if (!peaks || !peaks.length) peaks = await peaksFromFile(await (await dst.getFileHandle(id + '.f32')).getFile(), 2, info.sampleRate);
-      await putPeaks(id, peaks);
-      await putTake({
+      const old = await getTake(id);
+      const sf = await has(src, name);
+      if (old && old.status === 'done') { if (sf) await src.removeEntry(name).catch(() => {}); return true; } // もう入っている
+      const rec = {
         id, code: info.codeBase + '_' + STEMS[k], createdAt: info.createdAt + (STEMS.length - 1 - k), mode: 'loop', sampleRate: info.sampleRate, channels: 2,
-        frames: info.frames, markers: [], memo: info.memo[k], status: 'done', degrade: 0, worked: true, source: 'loop'
-      });
+        frames: 0, markers: [], memo: info.memo[k], status: 'recording', degrade: 0, worked: true, source: 'loop'
+      };
+      if (sf) {
+        if (!sf.size) { await src.removeEntry(name).catch(() => {}); return false; }
+        await putTake(rec);
+        await moveInto(src, name, dst, id + '.f32');
+      }
+      const df = await has(dst, id + '.f32');
+      if (!df || !df.size) return false;
+      rec.frames = Math.floor(df.size / 8);
+      let peaks = info.peaks && info.peaks[k];
+      if (!peaks || !peaks.length) peaks = await peaksFromFile(df, 2, info.sampleRate).catch(() => new Uint8Array(0));
+      await putPeaks(id, peaks);
+      rec.status = 'done';
+      await putTake(rec);
+      return true;
     };
-    if (navigator.locks) await navigator.locks.request('rec-' + id, work); else await work();
-    made.push(id);
+    // FIELD の起動時の点検が、登録前のファイルを「迷子」と思わないよう、鍵を持って移す
+    const ok = navigator.locks ? await navigator.locks.request('rec-' + id, work) : await work();
+    if (ok) made.push(id);
   }
   await src.removeEntry(info.base + '.json').catch(() => {});
   return made;
@@ -106,17 +133,24 @@ export async function recoverRecordings(isBusy) {
   const root = await navigator.storage.getDirectory();
   let dir;
   try { dir = await root.getDirectoryHandle('loop-rec'); } catch (e) { return 0; }
+  const metas = [];
+  for await (const [name, h] of dir.entries()) if (name.endsWith('.json') && h.kind === 'file') metas.push(h);
   let count = 0;
-  for await (const [name, h] of dir.entries()) {
-    if (!name.endsWith('.json') || h.kind !== 'file') continue;
+  for (const h of metas) {
     try {
       const meta = JSON.parse(await (await h.getFile()).text());
       if (isBusy && isBusy(meta.base)) continue;
       const sizes = [];
       for (const s of STEMS) { try { sizes.push((await (await dir.getFileHandle(meta.base + '_' + s + '.f32')).getFile()).size); } catch (e) { sizes.push(0); } }
-      const frames = Math.floor(Math.min(...sizes.filter((x) => x > 0).concat([sizes[0]])) / 8);
-      await shelveRecording({ ...meta, frames, peaks: null, used: sizes.map((x) => x > 0 && frames > 0), memo: STEMS.map((s) => 'ループ ' + (s === 'mix' ? '全体' : s) + '(復元)') });
-      count++;
+      // 移し終わったものも含めて、残っているものだけ棚に入れる(全体が先に移っていても、ステムは消さない)
+      const used = [];
+      for (let k = 0; k < STEMS.length; k++) {
+        let moved = false;
+        if (!sizes[k]) { try { moved = (await (await (await root.getDirectoryHandle('takes')).getFileHandle('lp' + meta.base + '_' + STEMS[k] + '.f32')).getFile()).size > 0; } catch (e) { moved = false; } }
+        used.push(sizes[k] > 0 || moved);
+      }
+      const made = await shelveRecording({ ...meta, peaks: null, used, memo: STEMS.map((s) => 'ループ ' + (s === 'mix' ? '全体' : s) + '(復元)') });
+      if (made.length) count++;
     } catch (e) { /* 次回 */ }
   }
   return count;

@@ -41,7 +41,7 @@ button, a { font: inherit; color: inherit; }
 .recreel.spin #b-reel-g { transform-origin: 16px 16px; animation: spin 1.4s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .strip { position: relative; width: 140px; height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; overflow: hidden; touch-action: none; }
-.strip b { font-size: 11px; z-index: 1; } .strip .v { font: 700 13px ui-monospace, monospace; z-index: 1; }
+.strip b { font-size: 12px; z-index: 1; } .strip .v { font: 700 15px ui-monospace, monospace; z-index: 1; }
 .strip .fill { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(28,32,23,.18); }
 #b-sess { margin-left: auto; }
 
@@ -53,23 +53,25 @@ button, a { font: inherit; color: inherit; }
 .mech { position: relative; flex: 1; min-width: 0; border-radius: 8px; background: #161514; overflow: hidden; }
 .mech svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .deck.muted .mech svg { filter: brightness(.45); }
-.label { position: absolute; left: 6px; right: 6px; top: 4px; height: 22px; border-radius: 3px; background: #EDE6D6; color: #2A2723; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; font-size: 11px; overflow: hidden; z-index: 2; }
+.label { position: absolute; left: 6px; right: 6px; top: 4px; height: 22px; border-radius: 3px; background: #EDE6D6; color: #2A2723; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; font-size: 13px; overflow: hidden; z-index: 2; }
 .label::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--lc); }
-.label b { font: 700 11px ui-monospace, monospace; }
+.label b { font: 700 13px ui-monospace, monospace; }
 .label .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.label .tally { color: #8A6A2A; font: 700 10px ui-monospace, monospace; }
+.label .tally { font: 700 12px ui-monospace, monospace; background: #1C2017; color: var(--lcd-lit); padding: 0 5px; border-radius: 3px; }
+.label .tally:empty { display: none; }
+.deck.target .label .tally { color: var(--blue); }
 .reelhit { position: absolute; border-radius: 50%; z-index: 3; touch-action: none; }
 .empty { position: absolute; inset: 30px 10px 10px; border: 2px dashed #6E6A62; border-radius: 10px; display: grid; place-items: center; z-index: 3; }
 .ctrl { width: 148px; flex: none; display: flex; flex-direction: column; gap: 4px; }
 .row { display: flex; gap: 4px; }
-.spd { flex: 1; height: 44px; display: grid; place-items: center; font: 700 14px ui-monospace, monospace; position: relative; touch-action: none; }
+.spd { flex: 1; height: 44px; display: grid; place-items: center; font: 700 16px ui-monospace, monospace; letter-spacing: -0.5px; position: relative; touch-action: none; }
 .spd.snap::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 14px; height: 3px; margin-left: -7px; background: var(--grease); border-radius: 2px; }
 .ctrl .key { padding: 0 6px; min-width: 44px; }
 .key.mute .lamp, .key.abs .lamp { width: 8px; height: 8px; border-radius: 50%; background: #3A2A18; }
 .key.mute.on .lamp { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 .key.abs.on { color: var(--blue); }
 .key.abs.on .lamp { background: var(--blue); box-shadow: 0 0 6px var(--blue); }
-.deg { position: relative; flex: 1; height: 40px; border-radius: 6px; background: #0F0E0D; border: 1px solid #3A3630; overflow: hidden; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; font-size: 11px; touch-action: none; }
+.deg { position: relative; flex: 1; height: 40px; border-radius: 6px; background: #0F0E0D; border: 1px solid #3A3630; overflow: hidden; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; font-size: 12px; touch-action: none; }
 .deg .fill { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(242,208,75,.35); border-right: 2px solid var(--grease); }
 .deg span { z-index: 1; }
 .press { position: absolute; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; border: 3px solid var(--accent); pointer-events: none; z-index: 9; animation: ring .5s linear forwards; }
@@ -130,3 +132,11 @@ button, a { font: inherit; color: inherit; }
 .toast.show { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .rec.live .dot, .recreel.spin #b-reel-g, .rotate svg, .flip span.flipping, .press { animation: none; } }
 @media (max-height: 330px) { .bar { height: 44px; } .strip { width: 110px; } }
+
+/* 吸い込み先が無いとき「残す」は効かないので薄く */
+#b-fb { opacity: .45; transition: opacity .2s; }
+body.absorbing #b-fb { opacity: 1; border-color: var(--blue); }
+/* 空のデッキは操作を薄く */
+.deck.empty-deck .ctrl { opacity: .35; pointer-events: none; }
+.cover .hint { font-size: 12px; line-height: 1.7; color: #A9A395; margin-top: 14px; }
+#p-empty .key { display: inline-grid; place-items: center; padding: 0 16px; margin-top: 8px; text-decoration: none; }

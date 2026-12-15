@@ -7,7 +7,7 @@ import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
 import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob, cancelPreview } from './edit.js';
 import { initDub, openDub, dubState, resolveDest, fileName } from './dub.js';
 
-export const VERSION = 'field-0.7.4';
+export const VERSION = 'field-0.7.5';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();
@@ -405,10 +405,10 @@ async function renderShelf() {
   $('shelf-empty').hidden = takes.length > 0;
   box.querySelectorAll('.tapebtn').forEach((b) => { b.onclick = () => openEdit(b.dataset.id); });
 }
-document.querySelectorAll('.fchip').forEach((c) => {
+document.querySelectorAll('#shelf-filter .fchip').forEach((c) => {
   c.onclick = () => {
     S.filter = c.dataset.f;
-    document.querySelectorAll('.fchip').forEach((x) => { x.classList.toggle('on', x === c); x.setAttribute('aria-pressed', String(x === c)); });
+    document.querySelectorAll('#shelf-filter .fchip').forEach((x) => { x.classList.toggle('on', x === c); x.setAttribute('aria-pressed', String(x === c)); });
     renderShelf();
   };
 });
@@ -559,6 +559,10 @@ if (navigator.storage && navigator.storage.persisted) {
 }
 housekeeping().catch((e) => toast('起動時の点検に失敗: ' + errText(e))).finally(showNextCode);
 kick();
+if (location.hash === '#shelf') { history.replaceState(null, '', location.pathname); go('shelf'); } // LOOP から戻ってきたときは棚を開く
+
+// 録音中に LOOP へ移って録音が止まらないように
+$('to-loop').addEventListener('click', (e) => { if (S.phase !== 'idle') { e.preventDefault(); toast('録音が終わってから開いてください'); } });
 
 // 自動テスト用
 window.__field = { S, recorder, player, listTakes, getTake, getPeaks, VERSION, editState, openEdit, renderJob, dubState, resolveDest, fileName };

@@ -22,6 +22,8 @@ class Deck {
     this.wowPh = Math.random() * 6.28; this.flPh = Math.random() * 6.28; this.wn = 0; this.wnT = 0;
     this.drop = 1; this.dropT = 0; this.dropLeft = 0; this.dropDepth = 0;
     this.peak = 0; this.dirty = false;
+    this.seq = 0;  // 読み込むたびに増える(書き残しの途中で中身が替わったら捨てるため)
+    this.wPrev = -1; // 吸い込みで最後に書いた位置
   }
 }
 
@@ -33,14 +35,22 @@ class LoopEngine extends AudioWorkletProcessor {
     this.rec = null; // { port, buf, n }
     this.tick = 0;
     this.seed = 12345;
+    this.cap = 0; this.ensure(128);
+    this.jobs = []; // 書き残し(写し)の仕事。1回の処理で少しずつ写す
     this.port.onmessage = (e) => this.msg(e.data);
+  }
+  // 処理のたびに配列を作らないよう、作業用の配列は先に用意しておく
+  ensure(n) {
+    if (n <= this.cap) return;
+    this.cap = n;
+    this.stems = new Float32Array(n * 8); this.others = new Float32Array(n * 2); this.targetDry = new Float32Array(n * 2); this.wIdx = new Float64Array(n);
   }
   rnd() { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; return this.seed / 4294967296; }
   msg(m) {
     const d = m.i != null ? this.decks[m.i] : null;
     switch (m.type) {
-      case 'load': d.L = m.L; d.R = m.R; d.len = m.L.length; d.pos = 0; d.speed = 0; d.mode = 'release'; d.dirty = false; break;
-      case 'clear': d.L = d.R = null; d.len = 0; break;
+      case 'load': d.L = m.L; d.R = m.R; d.len = m.L.length; d.pos = 0; d.speed = 0; d.mode = 'release'; d.dirty = false; d.seq++; d.wPrev = -1; break;
+      case 'clear': d.L = d.R = null; d.len = 0; d.seq++; break;
       case 'set': d[m.key] = m.value; break;
       case 'tape': d.tape = m.value; d.degrade = m.degrade; break;
       case 'gesture':
@@ -55,12 +65,10 @@ class LoopEngine extends AudioWorkletProcessor {
         if (m.on) this.rec = { port: m.port, buf: new Float32Array(REC_BLOCK * 10), n: 0 };
         else if (this.rec) { this.flushRec(true); this.rec = null; }
         break;
-      case 'dump': { // 吸い込みで変わった中身を保存するため、写しを返す
-        const out = d && d.L ? { L: d.L.slice(0, d.len), R: d.R.slice(0, d.len) } : null;
-        this.port.postMessage({ type: 'dump', i: m.i, id: m.id, data: out }, out ? [out.L.buffer, out.R.buffer] : []);
-        if (d && m.clear) d.dirty = false; // 自動保存のときだけ「保存済み」にする
+      case 'dump': // 吸い込みで変わった中身を保存するため、写しを返す(入れ物は画面の側が用意する)
+        if (!d || !d.L || !m.L || m.L.length !== d.len) this.port.postMessage({ type: 'dump', i: m.i, id: m.id, data: null });
+        else this.jobs.push({ i: m.i, id: m.id, clear: m.clear, L: m.L, R: m.R, off: 0, seq: d.seq });
         break;
-      }
     }
   }
   flushRec(last) {
@@ -69,6 +77,16 @@ class LoopEngine extends AudioWorkletProcessor {
     const data = r.buf.slice(0, r.n * 10);
     r.port.postMessage({ type: 'data', data, last: !!last }, [data.buffer]);
     r.n = 0;
+  }
+  // 書き残しの写しを、1回の処理で少しずつ進める(大きな写しで音が途切れないように)
+  runJob() {
+    const jb = this.jobs[0], d = this.decks[jb.i];
+    if (d.seq !== jb.seq || !d.L || d.len !== jb.L.length) { this.jobs.shift(); this.port.postMessage({ type: 'dump', i: jb.i, id: jb.id, data: null }); return; }
+    if (jb.off === 0 && jb.clear) d.dirty = false; // 写し始めより後の吸い込みは、次の書き残しに回す
+    const c = Math.min(24000, d.len - jb.off);
+    jb.L.set(d.L.subarray(jb.off, jb.off + c), jb.off); jb.R.set(d.R.subarray(jb.off, jb.off + c), jb.off);
+    jb.off += c;
+    if (jb.off >= d.len) { this.jobs.shift(); this.port.postMessage({ type: 'dump', i: jb.i, id: jb.id, data: { L: jb.L, R: jb.R } }, [jb.L.buffer, jb.R.buffer]); }
   }
   // エルミート補間(ループの継ぎ目をまたいで読む)
   read(x, len, p) {
@@ -80,11 +98,13 @@ class LoopEngine extends AudioWorkletProcessor {
   }
   process(inputs, outputs) {
     const out = outputs[0], oL = out[0], oR = out[1] || out[0], n = oL.length, sr = sampleRate;
-    const D = this.decks, stems = this.rec ? new Float32Array(n * 8) : null;
+    this.ensure(n);
+    const D = this.decks, stems = this.rec ? this.stems : null;
     oL.fill(0); oR.fill(0);
-    const absorbTo = this.absorbOn ? this.absorb : -1;
-    const others = absorbTo >= 0 ? new Float32Array(n * 2) : null; // 吸い込み先以外の音(吸い込む音)
-    const targetDry = absorbTo >= 0 ? new Float32Array(n * 2) : null;
+    const absorbTo = this.absorbOn && this.absorb >= 0 && this.absorb < N ? this.absorb : -1;
+    const others = absorbTo >= 0 ? this.others : null; // 吸い込み先以外の音(吸い込む音)
+    const targetDry = absorbTo >= 0 ? this.targetDry : null, wIdx = this.wIdx;
+    if (others) others.fill(0);
     for (let k = 0; k < N; k++) {
       const d = D[k];
       if (!d.L || d.len < 4) { d.peak *= 0.9; continue; }
@@ -133,8 +153,8 @@ class LoopEngine extends AudioWorkletProcessor {
           }
           if (hiss > 0) { const h = (Math.random() * 2 - 1) * hiss * motion; l += h; r += h * 0.9 + (Math.random() * 2 - 1) * hiss * 0.1; }
         }
-        // ---- 吸い込み先の、劣化したあとの音(世代を重ねるため) ----
-        if (k === absorbTo) { targetDry[j * 2] = l; targetDry[j * 2 + 1] = r; }
+        // ---- 吸い込み先の、劣化したあとの音(世代を重ねるため)と、読んだ位置 ----
+        if (k === absorbTo) { targetDry[j * 2] = l; targetDry[j * 2 + 1] = r; wIdx[j] = d.pos; }
         // ---- 音量・パン ----
         d.g += (tg - d.g) * 0.002;
         const pl = l * d.g * panL * 1.4142, pr = r * d.g * panR * 1.4142;
@@ -148,22 +168,34 @@ class LoopEngine extends AudioWorkletProcessor {
         if (d.pos >= d.len) d.pos -= d.len; else if (d.pos < 0) d.pos += d.len;
       }
       d.peak = pk;
+      // 止まっているあいだにフィルターの値がごく小さくなって重くならないように
+      for (let c = 0; c < 2; c++) { if (Math.abs(d.lp[c]) < 1e-15) d.lp[c] = 0; if (Math.abs(d.lp2[c]) < 1e-15) d.lp2[c] = 0; if (Math.abs(d.hp[c]) < 1e-15) d.hp[c] = 0; }
+      if (!(d.peak === d.peak)) { d.lp = [0, 0]; d.lp2 = [0, 0]; d.hp = [0, 0]; d.hpx = [0, 0]; d.peak = 0; }
     }
     // ---- 吸い込み: 吸い込み先の再生位置に、ほかの音を上書きして録る(前の層はフィードバック分だけ残す) ----
     if (absorbTo >= 0) {
       const d = D[absorbTo];
-      if (d.L && d.len > 4 && Math.abs(d.speed) > 0.01) {
-        // ブロックの頭の位置から、速度ぶんずつ戻って書く(このブロックで読んだ位置に書く)
-        let p = d.pos - d.speed * n;
+      if (d.L && d.len > 4) {
+        // このブロックで読んだ位置に書く。速いときに飛ばした位置も埋める(前に書いた位置からいまの位置まで)
+        const fb = Math.min(0.95, Math.max(0, this.fb)), len = d.len;
+        let wrote = false;
         for (let j = 0; j < n; j++) {
-          let i = Math.floor(p); i = ((i % d.len) + d.len) % d.len;
-          d.L[i] = targetDry[j * 2] * this.fb + others[j * 2];
-          d.R[i] = targetDry[j * 2 + 1] * this.fb + others[j * 2 + 1];
-          p += d.speed;
+          const cur = Math.floor(wIdx[j]);
+          let a = tanh(targetDry[j * 2] * fb + others[j * 2]), b = tanh(targetDry[j * 2 + 1] * fb + others[j * 2 + 1]);
+          if (!(a === a)) a = 0; if (!(b === b)) b = 0;
+          let span = d.wPrev < 0 ? 0 : cur - d.wPrev;
+          if (span > len / 2) span -= len; else if (span < -len / 2) span += len; // 継ぎ目をまたいだ
+          if (span === 0) { if (d.wPrev < 0) { d.L[cur] = a; d.R[cur] = b; wrote = true; } d.wPrev = cur; continue; }
+          if (span > 8 || span < -8) span = Math.sign(span); // 指で大きく飛ばしたときは埋めない
+          const st = span > 0 ? 1 : -1;
+          for (let q = 1; q <= Math.abs(span); q++) { const i = ((d.wPrev + st * q) % len + len) % len; d.L[i] = a; d.R[i] = b; }
+          d.wPrev = cur; wrote = true;
         }
-        d.dirty = true;
+        if (wrote) d.dirty = true;
       }
     }
+    for (let k = 0; k < N; k++) if (k !== absorbTo) D[k].wPrev = -1;
+    if (this.jobs.length) this.runJob();
     // ---- 全体: 音量となだらかなリミッター ----
     const mg = this.master;
     for (let j = 0; j < n; j++) { oL[j] = tanh(oL[j] * mg); oR[j] = tanh(oR[j] * mg); }
@@ -180,7 +212,7 @@ class LoopEngine extends AudioWorkletProcessor {
     // ---- 画面へ(約30回/秒) ----
     if ((this.tick += n) >= sr / 30) {
       this.tick = 0;
-      this.port.postMessage({ type: 'state', pos: D.map((d) => (d.len ? d.pos / d.len : 0)), speed: D.map((d) => d.speed), peak: D.map((d) => d.peak), mode: D.map((d) => d.mode), dirty: D.map((d) => d.dirty), t: currentTime });
+      this.port.postMessage({ type: 'state', len: D.map((d) => d.len), pos: D.map((d) => (d.len ? d.pos / d.len : 0)), speed: D.map((d) => d.speed), peak: D.map((d) => d.peak), mode: D.map((d) => d.mode), dirty: D.map((d) => d.dirty), t: currentTime });
     }
     return true;
   }

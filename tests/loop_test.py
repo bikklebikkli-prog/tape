@@ -135,6 +135,26 @@ with sync_playwright() as p:
     check('吸い込むと中身が書き換わる', page.evaluate(S + '.eng.dirty[1]') is True)
     check('1周ごとに世代が増える', page.evaluate(S + '.decks[1].gen') >= 1, page.evaluate(S + '.decks[1].gen'))
     page.click('#d1 [data-a="abs"]')
+    time.sleep(0.4)
+    check('「残す」は吸い込み先がないと薄い', page.evaluate("getComputedStyle(document.getElementById('b-fb')).opacity") < '0.6')
+    # 元の素材に戻す
+    page.click('#d1 [data-a="more"]')
+    page.click('#sheet [data-act="reset"]'); time.sleep(0.8)
+    check('元の素材に戻すと世代0・書き換えなし', page.evaluate(S + '.decks[1].gen') == 0 and page.evaluate(S + '.eng.dirty[1]') is False)
+    page.click('#d1 [data-a="abs"]'); time.sleep(2.3); page.click('#d1 [data-a="abs"]')
+    check('もう一度吸い込める', page.evaluate(S + '.decks[1].gen') >= 1)
+    # 速く回しながら・残す 95% で吸い込んでも、音があふれない(NaN にならない)
+    page.evaluate("(() => { const S = window.__loop.S; S.fb = 1; })()")
+    page.click('#d1 [data-a="fast"]')
+    for _ in range(25): page.click('#d1 [data-a="fast"]')
+    page.click('#d1 [data-a="abs"]'); time.sleep(4); page.click('#d1 [data-a="abs"]')
+    mx = page.evaluate('''(async () => { const S = window.__loop.S; const len = S.eng.len[1]; const L = new Float32Array(len), R = new Float32Array(len);
+      const d = await new Promise((res) => { const id = 7; const h = (e) => { if (e.data.type === 'dump' && e.data.id === id) { S.node.port.removeEventListener('message', h); res(e.data.data); } };
+        S.node.port.addEventListener('message', h); S.node.port.postMessage({ type: 'dump', i: 1, id, L, R }, [L.buffer, R.buffer]); });
+      let m = 0, bad = 0; for (const x of d.L) { if (!(x === x)) bad++; else if (Math.abs(x) > m) m = Math.abs(x); } return [m, bad, d.L.length]; })()''')
+    check('速く吸い込んでもあふれない', mx[1] == 0 and mx[0] <= 1.0 and mx[0] > 0.05, mx)
+    page.evaluate("(() => { window.__loop.S.decks[1].speedSet = 1; })()"); page.click('#d1 [data-a="slow"]'); page.click('#d1 [data-a="fast"]')
+    check('空のデッキの操作は薄い', page.evaluate("getComputedStyle(document.querySelector('#d3 .ctrl')).opacity") < '0.5')
 
     # 詳細(長押し / …)
     page.click('#d0 [data-a="more"]')
@@ -204,6 +224,29 @@ with sync_playwright() as p:
     takes = page.evaluate("import('/field/lib/db.js').then(d => d.listTakes())")
     rec = [t for t in takes if t['code'].startswith('LP_20261215_099')]
     check('落ちた録音を棚に戻す', len(rec) == 2 and all(t['frames'] == 48000 for t in rec), [(t['code'], t['frames']) for t in rec])
+
+    # 鳴っているときの「‹ FIELD」は2回タップ → FIELD の棚が開く
+    page.click('#b-field'); time.sleep(0.3)
+    check('鳴っているとき1回目のタップでは移らない', '/loop/' in page.url)
+    page.click('#b-field'); page.wait_for_url('**/field/**'); time.sleep(1.5)
+    check('2回目で FIELD の棚が開く', page.is_visible('#screen-shelf') and '#' not in page.url, page.url)
+    check('FIELD の棚から LOOP へ行ける', page.get_attribute('#to-loop', 'href') == '../loop/')
+    # 棚に移す途中で落ちた(全体だけ移って、記録が無い)→ 次に開いたとき、全体もステムも棚に入る
+    page.evaluate('''(async () => {
+      const root = await navigator.storage.getDirectory();
+      const d = await root.getDirectoryHandle('loop-rec', { create: true }), t = await root.getDirectoryHandle('takes', { create: true });
+      let w = await (await d.getFileHandle('crash2.json', { create: true })).createWritable(); await w.write(JSON.stringify({ base: 'crash2', codeBase: 'LP_20261215_098', sampleRate: 48000, createdAt: 6 })); await w.close();
+      w = await (await t.getFileHandle('lpcrash2_mix.f32', { create: true })).createWritable(); await w.write(new Float32Array(96000)); await w.close();
+      w = await (await d.getFileHandle('crash2_L2.f32', { create: true })).createWritable(); await w.write(new Float32Array(96000)); await w.close();
+    })()''')
+    start(page); time.sleep(1.0)
+    takes = page.evaluate("import('/field/lib/db.js').then(d => d.listTakes())")
+    rec = sorted([(t['code'], t['frames'], t['status'], t['channels']) for t in takes if t['code'].startswith('LP_20261215_098')])
+    check('移す途中で落ちても全体とステムが残る', rec == [('LP_20261215_098_L2', 48000, 'done', 2), ('LP_20261215_098_mix', 48000, 'done', 2)], rec)
+    # 録音係が動かないとき、録音中のまま固まらない
+    page.evaluate("() => { window.Worker = class { constructor() { setTimeout(() => this.onerror && this.onerror({ message: 'テスト' }), 100); } postMessage() {} terminate() {} }; }")
+    page.click('#b-rec'); time.sleep(1.0)
+    check('録音を始められないときは元に戻る', page.evaluate(S + '.rec') is None and 'live' not in (page.get_attribute('#b-rec', 'class') or ''))
 
     # FIELD の棚に、ループの録音が並ぶ
     page.goto(BASE + '/field/index.html'); page.wait_for_function("document.getElementById('rec-code').textContent.startsWith('FR_')", timeout=10000)

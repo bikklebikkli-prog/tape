@@ -121,6 +121,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* 棚 */
 .chips { display: flex; gap: 8px; }
 .fchip { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--soft); font-size: 13px; }
+.fchip.loopl { display: inline-flex; align-items: center; flex: none; text-decoration: none; color: #8FBF7A; border-color: #4E6A43; }
 .fchip.on { background: var(--accent); color: #111110; border-color: var(--accent); font-weight: 700; }
 .shelf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; }
 .tapebtn { background: none; border: 0; padding: 0; text-align: left; display: flex; flex-direction: column; gap: 6px; }
