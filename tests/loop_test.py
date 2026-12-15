@@ -197,6 +197,22 @@ with sync_playwright() as p:
     check('テープの種類を選べる', page.evaluate(S + '.decks[0].tape') == 'pico')
     page.click('#sheet [data-x]')
 
+    # メニューを閉じる(× ・下の「閉じる」・外側をタップ・もう一度メニュー)
+    page.click('#b-menu'); page.wait_for_selector('#sess:not([hidden])')
+    page.evaluate("document.getElementById('sess').scrollTop = 9999"); time.sleep(0.2)
+    check('下まで送っても × が見える', page.locator('#sess h2 [data-x]').is_visible() and page.evaluate("(() => { const b = document.querySelector('#sess h2 [data-x]').getBoundingClientRect(), s = document.getElementById('sess').getBoundingClientRect(); return b.top >= s.top - 1 && b.bottom <= s.bottom; })()"))
+    page.locator('#sess .close-big').tap(); time.sleep(0.2)
+    check('下の「閉じる」で閉じる', page.is_hidden('#sess'))
+    page.click('#b-menu'); page.wait_for_selector('#sess:not([hidden])')
+    page.locator('#sess h2 [data-x]').tap(); time.sleep(0.2)
+    check('× をタップで閉じる', page.is_hidden('#sess'))
+    page.click('#b-menu'); page.wait_for_selector('#sess:not([hidden])')
+    mb = page.locator('#d0 [data-a="mute"]').bounding_box(); m0 = page.evaluate(S + '.decks[0].mute')
+    page.touchscreen.tap(mb['x'] + 10, mb['y'] + 10); time.sleep(0.2)
+    check('外側をタップで閉じる(下のボタンは押されない)', page.is_hidden('#sess') and page.evaluate(S + '.decks[0].mute') == m0)
+    page.click('#b-menu'); page.wait_for_selector('#sess:not([hidden])'); page.click('#b-menu'); time.sleep(0.2)
+    check('メニューをもう一度押すと閉じる', page.is_hidden('#sess'))
+
     # 録音: 全体 + ステム → FIELD の棚へ
     page.click('#b-rec'); time.sleep(3.0)
     check('録音中は REC が点滅・カウンターが光る', 'live' in page.get_attribute('#b-rec', 'class') and 'lit' in page.get_attribute('#b-time', 'class'))

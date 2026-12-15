@@ -7,7 +7,7 @@ import { tapeAuto, tapeProfile } from '../field/lib/chain.js';
 import { shortCode } from '../field/lib/names.js';
 import { resample } from '../field/lib/dsp/util.js';
 
-export const VERSION = 'loop-0.2.1';
+export const VERSION = 'loop-0.2.2';
 const $ = (id) => document.getElementById(id);
 const COLORS = ['#E8913A', '#F2D04B', '#8FBF7A', '#C9A8F0'];
 const TAPES = [['pico', '極小カセット'], ['micro', 'マイクロカセット'], ['answer', '留守電テープ'], ['c90', 'すり切れC90']];
@@ -423,7 +423,7 @@ function drawBar() {
   if (f) { f.querySelector('.v').textContent = Math.round(S.fb * 100) + '%'; f.querySelector('.fill').style.width = (S.fb / 0.95) * 100 + '%'; f.setAttribute('aria-valuetext', Math.round(S.fb * 100) + '%'); }
 }
 function bindBar() {
-  $('b-menu').onclick = openSess;
+  $('b-menu').onclick = () => { if ($('sess').hidden) openSess(); else $('sess').hidden = true; };
   // REC: タップで始める。止めるのは長押し(演奏中にうっかり止めないように)
   const rec = $('b-rec');
   let hold = 0, swallow = false;
@@ -549,7 +549,8 @@ function openSheet(i) {
   sh.innerHTML = '<h2>L' + (i + 1) + ' ' + (d.src ? (d.name || '').replace(/[<>&"]/g, '') : '空') + '<button class="key" data-x="1" aria-label="閉じる">×</button></h2>' +
     '<div class="opt"><span>テープの種類(劣化のかかり方)</span>' + seg('tape', TAPES, d.tape) + '</div>' +
     '<div class="opt"><button class="key main" data-act="pick">' + (d.src ? '素材を替える' : '素材を入れる') + '</button>' +
-    (d.src ? '<button class="key" data-act="reset"' + (d.gen ? '' : ' disabled') + '>元の素材に戻す</button><button class="key" data-act="clear">空にする</button>' : '') + '</div>';
+    (d.src ? '<button class="key" data-act="reset"' + (d.gen ? '' : ' disabled') + '>元の素材に戻す</button><button class="key" data-act="clear">空にする</button>' : '') + '</div>' +
+    '<button class="key close-big" data-x="1">閉じる</button>';
   sh.onclick = async (e) => {
     if (e.target.closest('[data-x]')) { sh.hidden = true; return; }
     const b = e.target.closest('.seg[data-k] button');
@@ -740,7 +741,8 @@ async function openSess() {
     '<div class="opt"><button class="key main" data-act="save"' + (list.length >= 8 ? ' disabled' : '') + '>今の状態を保存(最大8)</button></div>' +
     '<div class="opt"><span>ステムも棚に入れる</span><div class="seg" data-k="stemsShelf"><button data-v="true" class="' + (S.stemsShelf ? 'on' : '') + '">はい</button><button data-v="false" class="' + (!S.stemsShelf ? 'on' : '') + '">いいえ(全体だけ)</button></div></div>' +
     '<div class="opt"><span>ステムの録り方</span><div class="seg" data-k="stemsPre"><button data-v="false" class="' + (!S.stemsPre ? 'on' : '') + '">音量・劣化のあと</button><button data-v="true" class="' + (S.stemsPre ? 'on' : '') + '">劣化のあと・音量の前</button></div></div>' +
-    '<p class="muted">' + lat + '<br>' + stats + '<br>' + VERSION + ' <button class="key" data-act="update">更新を確かめる</button></p>';
+    '<p class="muted">' + lat + '<br>' + stats + '<br>' + VERSION + ' <button class="key" data-act="update">更新を確かめる</button></p>' +
+    '<button class="key close-big" data-x="1">閉じる</button>';
   relDrag(sh.querySelector('[data-s="fb"]'), () => S.fb, (v) => { S.fb = Math.max(0, Math.min(0.95, v)); pushMaster(); drawBar(); }, 0.95 / 200);
   drawBar();
   sh.onclick = async (e) => {
@@ -872,4 +874,11 @@ async function boot() {
 // FIELD が新しい版に入れ替わったとき(データベースの形が変わった)
 addEventListener('field-db-old', () => toast('FIELD が新しくなりました。LOOP を閉じて開き直してください', 8000));
 document.getElementById('app').addEventListener('contextmenu', (e) => e.preventDefault()); // 長押しでメニューや選択が出ないように
+// 開いている画面(メニュー・素材とテープ)は、外側をタップしても閉じる
+document.addEventListener('pointerdown', (e) => {
+  for (const id of ['sess', 'sheet']) {
+    const sh = $(id);
+    if (!sh.hidden && !sh.contains(e.target) && !e.target.closest('#b-menu, .label')) { sh.hidden = true; e.stopPropagation(); e.preventDefault(); }
+  }
+}, true);
 boot();

@@ -89,7 +89,8 @@ button, a { font: inherit; color: inherit; }
 /* 詳細・セッション */
 .sheet { position: absolute; z-index: 30; top: 52px; bottom: 4px; width: min(380px, 48%); padding: 10px 12px; border-radius: 12px; background: #1E1C19; border: 1px solid #4A453E; box-shadow: 0 10px 30px rgba(0,0,0,.6); overflow-y: auto; touch-action: pan-y; display: flex; flex-direction: column; gap: 8px; }
 .sheet.wide { left: 50%; transform: translateX(-50%); width: min(560px, 80%); }
-.sheet h2 { margin: 0; font-size: 14px; display: flex; align-items: center; justify-content: space-between; }
+.sheet h2 { margin: 0 0 0; font-size: 14px; display: flex; align-items: center; justify-content: space-between; position: sticky; top: -10px; z-index: 2; background: #1E1C19; padding: 4px 0; } /* 下まで送っても × が見える */
+.sheet .close-big { flex: none; min-height: 48px; width: 100%; font-size: 16px; }
 .opt { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .seg button { min-height: 40px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line); background: #2A2723; font-size: 12px; }
