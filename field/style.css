@@ -267,6 +267,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .kite-sky { position: relative; display: flex; flex-wrap: wrap; gap: 4px; min-height: 30px; }
 .kite-sky span { font: 700 12px ui-monospace, monospace; padding: 3px 7px; border-radius: 5px; background: #2B2520; border: 1px solid #9B6BD6; color: #EDEAE3; }
 .kite-sky span.rev { background: #3A2A4A; }
+.kite-sky span.drop { opacity: .35; text-decoration: line-through; border-style: dashed; }
 .kite-sky span.rev::after { content: "↺"; margin-left: 2px; color: #C9A8F0; }
 .kite-sky.toss span { animation: toss .7s cubic-bezier(.2,.8,.3,1) backwards; animation-delay: calc(var(--i) * 40ms); }
 @keyframes toss { 0% { transform: translate(var(--dx), -90px) rotate(var(--rot)); opacity: 0; } 60% { opacity: 1; } 100% { transform: none; } }
@@ -330,3 +331,5 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: #2E2B27; color: var(--text); border: 1px solid var(--line); padding: 10px 14px; border-radius: 10px; font-size: 13px; max-width: 90%; opacity: 0; pointer-events: none; transition: opacity .2s; }
 .toast.show { opacity: 1; }
+.toast { z-index: 50; }
+body:has(#screen-edit:not([hidden])) .toast { bottom: calc(196px + env(safe-area-inset-bottom)); } /* 下のキーに重ならないように */

@@ -10,7 +10,7 @@ import { rng, planesOf, lenOf, resample } from './dsp/util.js';
 const FN = { pitch: T.pitch, stretch: T.stretch, grain: T.grain, loop: T.loop, reverse: T.reverse, curve: T.curve, tape: M.tape, cut: S.cut, layer: S.layer };
 
 // 途中の段の結果を覚えておく(試聴のとき)。後ろのモジュールだけ変えたら、前の段は計算し直さない
-const CACHE_MAX = 160 * 1024 * 1024; // バイト
+const CACHE_MAX = 96 * 1024 * 1024; // バイト(スマホのメモリを使いすぎない)
 let cache = []; // { key, planes, marks, bytes }
 const bytesOf = (planes) => planes.reduce((a, x) => a + x.byteLength, 0);
 function remember(key, planes, marks) {
@@ -92,9 +92,11 @@ async function run(job, send) {
     // チェーン
     const mods = job.chain, per = 0.9 / Math.max(1, mods.length);
     // 次がループ(始まり0)なら、その前のモジュールはループに要る長さだけ作れば足りる(ドローン化などが速くなる)
+    // 長さを決めても頭の部分が変わらないモジュール(伸縮・ピッチ・速度カーブ)だけ。終わりのフェードが届かないよう2秒の余裕
+    const PREFIX_SAFE = { stretch: 1, pitch: 1, curve: 1 };
     const caps = mods.map((m, k) => {
       const nx = mods[k + 1];
-      if (nx && nx.type === 'loop' && !nx.params.start) return Math.min(job.maxOut, Math.round(nx.params.len * sr) + Math.round(nx.params.xf * sr) + 64);
+      if (PREFIX_SAFE[m.type] && nx && nx.type === 'loop' && !nx.params.start) return Math.min(job.maxOut, Math.round(nx.params.len * sr) + Math.round(nx.params.xf * sr) + 2 * sr);
       return job.maxOut;
     });
     let marks = (o.marks || []).map((x) => x - s); // 印が使えるのは、長さが変わるまで

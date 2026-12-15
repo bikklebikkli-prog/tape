@@ -230,7 +230,7 @@ with sync_playwright() as p:
     ch = page.evaluate(ST + '.chain.map(m => m.type + ":" + (m.params.mode || ""))')
     check('カイトで「切る(カイト)」が積まれる', ch[-1] == 'cut:kite', ch)
     sky = page.locator('.mod.open .kite-sky span').count()
-    check('投げた並びが見える(印2つ→3断片)', sky == 3, sky)
+    check('投げた並びが見える(印2つ→3断片、抜いたものも薄く)', sky == 3, sky)
     seed1 = page.evaluate(ST + '.chain[1].seed')
     page.click('#c-kite'); time.sleep(0.3)
     seed2 = page.evaluate(ST + '.chain[1].seed')

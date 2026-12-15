@@ -411,8 +411,8 @@ function kiteExtra(m) {
   const n = P.useMarks && marksOk && C.pieces() > 1 ? C.pieces() : Math.round(P.pieces);
   const ord = kiteOrder(n, P, m.seed);
   const toss = C.tossed === m.id;
-  let h = '<div class="kite-sky' + (toss ? ' toss' : '') + '" aria-label="並び: ' + ord.map((x) => label(x.i) + (x.rev ? '逆' : '')).join(' ') + '">' +
-    ord.map((x, k) => '<span class="' + (x.rev ? 'rev' : '') + '" style="--i:' + k + ';--dx:' + Math.round(Math.random() * 160 - 80) + 'px;--rot:' + Math.round(Math.random() * 720 - 360) + 'deg">' + label(x.i) + '</span>').join('') + '</div>';
+  let h = '<div class="kite-sky' + (toss ? ' toss' : '') + '" aria-label="並び: ' + ord.map((x) => label(x.i) + (x.rev ? '逆' : '') + (x.drop ? '抜き' : '')).join(' ') + '">' +
+    ord.map((x, k) => '<span class="' + (x.rev ? 'rev' : '') + (x.drop ? ' drop' : '') + '"' + (x.drop ? ' title="抜き取り"' : '') + ' style="--i:' + k + ';--dx:' + Math.round(Math.random() * 160 - 80) + 'px;--rot:' + Math.round(Math.random() * 720 - 360) + 'deg">' + label(x.i) + '</span>').join('') + '</div>';
   if (C.split()) h += '<p class="muted small">「印のところで切る」では、断片ごとに投げ直した並びになります</p>';
   if (P.mode === 'kite') h += '<div class="cv-b"><button class="zchip" data-kite="throw">投げ直す</button><button class="zchip" data-kite="undo"' + (m.prevSeed == null ? ' disabled' : '') + '>直前の並びに戻す</button></div>';
   return h;

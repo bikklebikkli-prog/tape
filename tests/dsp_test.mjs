@@ -155,7 +155,7 @@ const rampN = (sec) => [Float32Array.from({ length: Math.round(sr * sec) }, (_, 
 y = S.cut(rampN(2), pp, ctx(1, { seed: sd }));
 check('カイト 強さ0: 元の順のまま', y[0].length === sr * 2 && Math.abs(y[0][sr + 2400] - 0.525) < 0.01, y[0][sr + 2400]);
 [pp, sd] = R('cut', { mode: 'kite', strength: 1, drop: 0, pieces: 8, useMarks: false });
-const ord = S.kiteOrder(8, pp, sd);
+const ord = S.kiteOrder(8, pp, sd).filter((x) => !x.drop);
 check('カイト 強さ1: 並びが変わる', ord.map((x) => x.i).join() !== '0,1,2,3,4,5,6,7', ord.map((x) => x.i + (x.rev ? 'r' : '')).join(' '));
 check('カイト: 同じ種なら同じ並び(投げ直しで変わる)', S.kiteOrder(8, pp, sd).map((x) => x.i).join() === ord.map((x) => x.i).join() && S.kiteOrder(8, pp, sd + 1).map((x) => x.i).join() !== ord.map((x) => x.i).join());
 [pp, sd] = R('cut', { mode: 'rule', pattern: 'rev', pieces: 4, useMarks: false });

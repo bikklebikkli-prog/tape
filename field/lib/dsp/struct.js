@@ -17,7 +17,7 @@ export function kiteOrder(N, P, seed) {
   }
   items.sort((a, b) => a.key - b.key);
   if (items.every((x) => x.drop)) items[0].drop = false; // 全部抜けないように
-  return items.filter((x) => !x.drop);
+  return items; // 抜いた断片も drop の印つきで返す(画面に見せるため)
 }
 
 export function cut(planes, P, ctx) {
@@ -28,7 +28,7 @@ export function cut(planes, P, ctx) {
   const N = b.length - 1;
   const f = Math.round(sr * 0.003);
   const pieces = [];
-  for (const it of kiteOrder(N, P, ctx.seed != null ? ctx.seed : 1)) {
+  for (const it of kiteOrder(N, P, ctx.seed != null ? ctx.seed : 1).filter((x) => !x.drop)) {
     let p = slicePlanes(planes, b[it.i], b[it.i + 1]);
     if (it.rev) p = p.map((x) => x.reverse());
     edgeFade(p, f);

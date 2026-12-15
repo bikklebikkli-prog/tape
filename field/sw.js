@@ -1,6 +1,6 @@
 // FIELD のオフライン用。版ごとに1つのキャッシュを持ち、画面も JS も同じ版をそろえて出す。
 // 入れ替えは画面側の「更新」ボタン(録音中は不可)で行う。CACHE は main.js の VERSION と同じ値にする(テストで確認)
-const CACHE = 'field-0.7.0';
+const CACHE = 'field-0.7.1';
 const FILES = [
   './', 'index.html', 'style.css', 'main.js', 'edit.js', 'dub.js', 'chain-ui.js', 'manifest.webmanifest',
   'lib/audio.js', 'lib/db.js', 'lib/store.js', 'lib/names.js', 'lib/wav.js',

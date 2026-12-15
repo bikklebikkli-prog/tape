@@ -291,9 +291,9 @@ let playSeq = 0;
 // PLAY: 再生・一時停止(止めた位置から続ける)。STOP: 止めて区間の頭へ
 async function play() {
   if (E.playing) {
-    const p = srcPos(), rel = relPos();
+    const f = nowFrame();
     stop();
-    E.cursor = p != null ? Math.max(E.trim[0], Math.min(E.trim[1] - 1, p)) : E.trim[0] + Math.round(rel * (E.trim[1] - E.trim[0]));
+    E.cursor = f;
     drawAll();
     return;
   }
@@ -344,6 +344,13 @@ async function startPlay(fromFrame) {
 // いま鳴っている位置を、元の素材のフレームで(加工後の音を鳴らしているときは null)
 function srcPos() { return E.playing && !E.pv ? Math.round(D.player.position() * E.take.sampleRate) : null; }
 // 区間の中で、いまどのあたりか(0〜1)。加工後の音でも素の音でも同じ物差し
+// いま鳴っている位置を、元の素材のフレームで(加工後の音なら、加工がかかる長さ(頭3分)の中の割合から戻す)
+function nowFrame() {
+  const p = srcPos();
+  if (p != null) return Math.max(E.trim[0], Math.min(E.trim[1] - 1, p));
+  const cov = Math.min(E.trim[1] - E.trim[0], CHAIN_MAX_IN * E.take.sampleRate);
+  return E.trim[0] + Math.round(relPos() * cov);
+}
 function relPos() {
   if (!E.playing || !E.take) return 0;
   const p = D.player.position();
@@ -484,15 +491,13 @@ let fxTimer = 0;
 function chainChanged() {
   invalidatePreview();
   saveEdit();
-  drawFx();
+  drawFx(); drawAll();
   if (!E.playing) { if (!useFx()) chainStatus(''); return; }
   if (!E.pv && !E.pvPending && !useFx()) return; // 素の音を鳴らしている: 聞こえる音は変わらない
   clearTimeout(fxTimer);
   fxTimer = setTimeout(() => {
     if (!E.playing || !E.take) return;
-    const rel = relPos();
-    if (useFx()) startPreview(rel);
-    else startPlay(E.trim[0] + Math.round(rel * (E.trim[1] - E.trim[0])));
+    startPlay(nowFrame()); // 加工あり・なしは startPlay が決める
   }, 350);
 }
 function drawFx() {
@@ -503,13 +508,11 @@ function drawFx() {
   $('e-make').textContent = n && E.fx ? 'チェーンをかけて作る' : 'この区間で作る';
 }
 function toggleFx() {
+  const f = E.playing ? nowFrame() : null; // 切り替える前の音で、いまの位置を測る
   E.fx = !E.fx;
-  drawFx();
+  drawFx(); drawAll();
   if (!E.playing) return;
-  // 素の音と聴き比べ: 同じ割合の位置から
-  const rel = relPos();
-  if (useFx()) startPreview(rel);
-  else startPlay(E.trim[0] + Math.round(rel * (E.trim[1] - E.trim[0])));
+  startPlay(f); // 素の音と聴き比べ: 同じ位置から
 }
 
 function stop() {
@@ -529,16 +532,14 @@ function reloop() {
   clearTimeout(reloopTimer);
   reloopTimer = setTimeout(() => {
     if (!E.playing || !E.loop) return;
-    const p = srcPos();
-    startPlay(p != null && p >= E.trim[0] && p < E.trim[1] ? p : E.pv ? E.trim[0] + Math.round(relPos() * (E.trim[1] - E.trim[0])) : E.trim[0]);
+    startPlay(nowFrame());
   }, 120);
 }
 function toggleLoop() {
   E.loop = !E.loop;
   drawAll();
   if (!E.playing) return;
-  const p = srcPos();
-  startPlay(p != null && p >= E.trim[0] && p < E.trim[1] ? p : E.trim[0] + Math.round(relPos() * (E.trim[1] - E.trim[0])));
+  startPlay(nowFrame());
 }
 // main.js の描画ループから呼ばれる
 export function editTick() {
@@ -627,7 +628,10 @@ function bindTabs() {
   const end = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     // 動かさずに触っただけなら、近いつまみをその位置へ
-    if (!drag.moved && e.type === 'pointerup' && Date.now() - drag.t0 < 400) setTrim(drag.idx, frameAt(e.clientX));
+    if (!drag.moved && e.type === 'pointerup' && Date.now() - drag.t0 < 400) {
+      const hb = $(drag.idx ? 'e-h-r' : 'e-h-l').getBoundingClientRect();
+      if (e.clientX < hb.left - 4 || e.clientX > hb.right + 4) setTrim(drag.idx, frameAt(e.clientX)); // つまみの上なら選ぶだけ
+    }
     const changed = E.trim[drag.idx] !== drag.base;
     drag = null; E.scale = 1;
     drawAll();
@@ -731,7 +735,7 @@ function addMark() {
   if (f <= 0 || f >= t.frames) { D.toast('端には印をつけられません'); return; }
   if (t.markers.some((m) => Math.abs(m - f) < t.sampleRate * 0.01)) { D.toast('すぐ近くに印があります'); return; }
   t.markers = t.markers.concat([f]).sort((a, b) => a - b);
-  E.sel = t.markers.indexOf(f);
+  E.sel = -1; // 選ぶのは波形の上で印をタップしたときだけ(MARK が ×MARK に変わらないように)
   if (navigator.vibrate) navigator.vibrate(15);
   drawAll(); saveEdit();
 }

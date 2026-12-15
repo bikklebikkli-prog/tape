@@ -193,7 +193,11 @@ with sync_playwright() as p:
     check('帯をタップすると近いつまみがその位置へ', 7.6 < t1 < 8.4, t1)
     # 印を選ぶと MARK が ×MARK に
     page.click('#e-addmark'); time.sleep(0.1)
-    check('印を選ぶと ×MARK に変わる', page.is_hidden('#e-addmark') and not page.is_hidden('#e-delmark'))
+    check('足した直後は MARK のまま(連打で消えない)', not page.is_hidden('#e-addmark') and page.evaluate(ST + '.take.markers.length') == 1)
+    page.click('#e-addmark'); time.sleep(0.1)  # すぐ近くには足さない(トーストだけ)
+    mk = page.evaluate(ST + '.take.markers[0]'); eb = page.locator('#e-editor').bounding_box(); vv = page.evaluate(ST + '.view')
+    page.mouse.click(eb['x'] + eb['width'] * (mk - vv[0]) / (vv[1] - vv[0]), eb['y'] + 50)
+    check('波形の上で印をタップすると ×MARK に変わる', page.is_hidden('#e-addmark') and not page.is_hidden('#e-delmark'))
     page.click('#e-delmark')
     check('×MARK で消すと MARK に戻る', not page.is_hidden('#e-addmark') and page.is_hidden('#e-delmark'))
     check('キーは画面の下に固定', page.evaluate("getComputedStyle(document.getElementById('e-deck')).position") == 'fixed')

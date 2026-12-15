@@ -7,7 +7,7 @@ import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
 import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob, cancelPreview } from './edit.js';
 import { initDub, openDub, dubState, resolveDest, fileName } from './dub.js';
 
-export const VERSION = 'field-0.7.0';
+export const VERSION = 'field-0.7.1';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();
@@ -140,7 +140,7 @@ function setRecUi(on) {
   if (on) { S.clip = [false, false]; S.pk = [0, 0]; S.hold2 = [0, 0, 0, 0]; $('clip-l').classList.remove('on'); $('clip-r').classList.remove('on'); }
   $('rec-cassette').classList.toggle('spin', on);
   $('mode-mat').disabled = $('mode-phone').disabled = on;
-  if (!on) { $('rec-time').textContent = '00:00'; idleFormat(); showRemain(); for (const id of ['m-l', 'm-r']) $(id).style.width = '0%'; for (const id of ['mh-l', 'mh-r']) $(id).style.opacity = 0; }
+  if (!on) { $('rec-time').textContent = '00:00'; idleFormat(); showRemain(); $('clip-l').classList.remove('on'); $('clip-r').classList.remove('on'); for (const id of ['m-l', 'm-r']) $(id).style.width = '0%'; for (const id of ['mh-l', 'mh-r']) $(id).style.opacity = 0; }
 }
 
 async function startRec() {
