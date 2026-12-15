@@ -7,15 +7,14 @@ import { tapeAuto, tapeProfile } from '../field/lib/chain.js';
 import { shortCode } from '../field/lib/names.js';
 import { resample } from '../field/lib/dsp/util.js';
 
-export const VERSION = 'loop-0.1.1';
+export const VERSION = 'loop-0.2.0';
 const $ = (id) => document.getElementById(id);
 const COLORS = ['#E8913A', '#F2D04B', '#8FBF7A', '#C9A8F0'];
 const TAPES = [['pico', '極小カセット'], ['micro', 'マイクロカセット'], ['answer', '留守電テープ'], ['c90', 'すり切れC90']];
-const STOPS = [0.3, 0.5, 0.7, 1.0];
 const W_REF = Math.PI; // 速度1のとき、リールは1秒に半回転
 const REC_MAX = 600;   // 秒。1回の録音の最長
 
-const blankDeck = () => ({ src: null, name: '', seconds: 0, speedSet: 1, vol: 0.8, pan: 0, mute: false, degrade: 0, tape: 'c90', holdTime: 0.5, inMix: true, gen: 0 });
+const blankDeck = () => ({ src: null, name: '', seconds: 0, speedSet: 1, vol: 0.8, mute: false, degrade: 0, tape: 'c90', gen: 0 });
 const S = {
   decks: Array.from({ length: 4 }, blankDeck), master: 0.9, fb: 0.7, absorb: -1, stemsPre: false, stemsShelf: true,
   started: false, ctx: null, node: null, eng: { pos: [0, 0, 0, 0], speed: [0, 0, 0, 0], peak: [0, 0, 0, 0], dirty: [false, false, false, false] },
@@ -105,10 +104,9 @@ function pushDeck(i) {
   const d = S.decks[i];
   send({ type: 'set', i, key: 'speedSet', value: d.speedSet });
   send({ type: 'set', i, key: 'vol', value: d.vol });
-  send({ type: 'set', i, key: 'pan', value: d.pan });
+  send({ type: 'set', i, key: 'pan', value: PAN[i] });
   send({ type: 'set', i, key: 'mute', value: d.mute });
-  send({ type: 'set', i, key: 'holdTime', value: d.holdTime });
-  send({ type: 'set', i, key: 'inMix', value: d.inMix });
+  send({ type: 'set', i, key: 'inMix', value: true });
   pushTape(i);
 }
 function pushTape(i) {
@@ -117,67 +115,81 @@ function pushTape(i) {
 }
 function pushMaster() { send({ type: 'master', value: { master: S.master, fb: S.fb, absorb: S.absorb, absorbOn: S.absorb >= 0, stemsPre: S.stemsPre } }); saveState(); }
 
-// ---------- デッキを描く ----------
-function deckHtml(i) {
-  const right = i % 2 === 1;
-  return '<div class="deck' + (right ? ' right' : '') + '" id="d' + i + '" style="--lc:' + COLORS[i] + '">' +
-    '<div class="ctrl">' +
-      '<div class="row"><button class="key" data-a="slow" aria-label="L' + (i + 1) + ' 遅く">‹</button><div class="spd lcd" data-a="spd" role="slider" tabindex="0" aria-label="L' + (i + 1) + ' 速度"></div><button class="key" data-a="fast" aria-label="L' + (i + 1) + ' 速く">›</button></div>' +
-      '<div class="row"><button class="key mute" data-a="mute" aria-pressed="false" aria-label="L' + (i + 1) + ' ミュート"><span class="lamp"></span>M</button><button class="key" data-a="more" aria-label="L' + (i + 1) + ' の詳細">…</button><button class="key abs" data-a="abs" aria-pressed="false" aria-label="L' + (i + 1) + ' を吸い込み先に"><span class="lamp"></span>吸</button></div>' +
-      '<div class="deg" data-a="deg" role="slider" tabindex="0" aria-label="L' + (i + 1) + ' 劣化度"><div class="fill"></div><span>劣化</span><span class="v">0</span></div>' +
-    '</div>' +
-    '<div class="mech" data-a="mech">' +
-      '<div class="label"><b>L' + (i + 1) + '</b><span class="nm">—</span><span class="tally"></span><span class="ln mono"></span></div>' +
-      '<svg viewBox="0 0 220 136" preserveAspectRatio="xMidYMid meet" aria-hidden="true">' +
-        '<g class="tapepath"><path class="tp" d="" fill="none" stroke="#4A3A2C" stroke-width="3"/></g>' +
-        [0, 1].map((r) => '<g class="reel" data-r="' + r + '"><circle cx="' + (r ? 160 : 60) + '" cy="72" r="44" fill="#1F1D1A" stroke="#3A3630" stroke-width="2"/>' +
-          '<circle class="pack" cx="' + (r ? 160 : 60) + '" cy="72" r="30" fill="#3A2C20"/>' +
-          '<g class="spokes" transform="rotate(0 ' + (r ? 160 : 60) + ' 72)"><circle cx="' + (r ? 160 : 60) + '" cy="72" r="11" fill="#EDE6D6"/>' +
-          [0, 120, 240].map((a) => '<rect x="' + ((r ? 160 : 60) - 2.5) + '" y="58" width="5" height="12" rx="1" fill="#EDE6D6" transform="rotate(' + a + ' ' + (r ? 160 : 60) + ' 72)"/>').join('') +
-          '<circle cx="' + (r ? 160 : 60) + '" cy="72" r="4" fill="#1F1D1A"/></g></g>').join('') +
-        '<rect x="98" y="120" width="24" height="12" rx="2" fill="#55504A"/><circle class="lamp" cx="110" cy="126" r="3" fill="#3A2A18"/>' +
-      '</svg>' +
-      [0, 1].map((r) => '<div class="reelhit" data-r="' + r + '" aria-label="L' + (i + 1) + ' リール(押さえると止まる、回すとスクラブ)"></div>').join('') +
-      '<div class="empty" hidden><button class="key main" data-a="load">＋ 素材を入れる</button></div>' +
-    '</div></div>';
+// ---------- 卓のチャンネルを描く ----------
+// 1本 = 名前ラベル(長押しで素材・テープ) / 見るだけのテープ窓 / 速さ・劣化のツマミ / M・吸 / フェーダー
+const PAN = [-0.35, -0.15, 0.15, 0.35]; // L1・L2 は少し左、L3・L4 は少し右
+const SNAPS = [-1, 0, 1];
+const VOL_DEF = 0.8;
+const volOf = (p) => 1.2 * p * p;                  // フェーダーの位置 → 音量(耳で自然に変わるよう2乗)
+const posOf = (v) => Math.sqrt(Math.max(0, v) / 1.2);
+const A0 = -135, A1 = 135;                         // ツマミの回る範囲(度)
+const KNOB = {
+  spd: { min: -2, max: 2, perPx: 4 / 260, home: 1, mid: 0 },
+  deg: { min: 0, max: 100, perPx: 100 / 200, home: 0, mid: 0 }
+};
+function knobSvg(color) {
+  return '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" fill="#2A2724" stroke="#0E0D0C" stroke-width="2"/>' +
+    '<path class="track" d="' + arcPath(A0, A1) + '" fill="none" stroke="#45403A" stroke-width="5" stroke-linecap="round"/>' +
+    '<path class="arc" d="" fill="none" stroke="' + color + '" stroke-width="5" stroke-linecap="round"/>' +
+    '<line class="ptr" x1="32" y1="32" x2="32" y2="12" stroke="#EDE6D6" stroke-width="4" stroke-linecap="round"/></svg>';
 }
-function layoutHits(i) {
-  // リールの当たり判定を、SVG のリールの位置に合わせる(少し大きめ)
-  const mech = document.querySelector('#d' + i + ' .mech'), r = mech.getBoundingClientRect();
-  const sc = Math.min(r.width / 220, r.height / 136), ox = (r.width - 220 * sc) / 2, oy = (r.height - 136 * sc) / 2;
-  mech.querySelectorAll('.reelhit').forEach((h) => {
-    const cx = (h.dataset.r === '1' ? 160 : 60) * sc + ox, cy = 72 * sc + oy, R = Math.max(46, 52 * sc);
-    Object.assign(h.style, { left: cx - R + 'px', top: cy - R + 'px', width: 2 * R + 'px', height: 2 * R + 'px' });
-  });
+function arcPath(a, b) {
+  if (Math.abs(b - a) < 0.5) return '';
+  const R = 23, p = (d) => [32 + R * Math.sin((d * Math.PI) / 180), 32 - R * Math.cos((d * Math.PI) / 180)];
+  const [x0, y0] = p(Math.min(a, b)), [x1, y1] = p(Math.max(a, b));
+  return 'M' + x0.toFixed(1) + ' ' + y0.toFixed(1) + ' A' + R + ' ' + R + ' 0 ' + (Math.abs(b - a) > 180 ? 1 : 0) + ' 1 ' + x1.toFixed(1) + ' ' + y1.toFixed(1);
+}
+function deckHtml(i) {
+  const n = 'L' + (i + 1);
+  return '<div class="deck" id="d' + i + '" style="--lc:' + COLORS[i] + '">' +
+    '<div class="label" role="button" tabindex="0" aria-label="' + n + '(長押しで素材とテープ)"><b>' + n + '</b><span class="nm">—</span><span class="tally"></span></div>' +
+    '<div class="win"><svg viewBox="0 0 160 36" preserveAspectRatio="xMidYMid meet" aria-hidden="true">' +
+      [18, 52].map((cx) => '<g class="reel"><circle cx="' + cx + '" cy="18" r="16" fill="#0E0D0C"/><circle class="pack" cx="' + cx + '" cy="18" r="11" fill="#4A3628"/>' +
+        '<g class="spokes"><circle cx="' + cx + '" cy="18" r="5" fill="#EDE6D6"/>' + [0, 120, 240].map((a) => '<rect x="' + (cx - 1.5) + '" y="10" width="3" height="5" fill="#EDE6D6" transform="rotate(' + a + ' ' + cx + ' 18)"/>').join('') + '</g></g>').join('') +
+      '<rect x="74" y="15" width="80" height="6" rx="2" fill="#3A3630"/><rect class="pf" x="74" y="15" width="0" height="6" rx="2" fill="' + COLORS[i] + '"/><rect class="ph" x="74" y="10" width="2" height="16" fill="#EDE6D6"/>' +
+    '</svg><button class="key main load" data-a="load" hidden>＋ 素材</button></div>' +
+    '<div class="body"><div class="ctrl">' +
+      '<div class="knob" data-k="spd" role="slider" tabindex="0" aria-label="' + n + ' 速さ(上下か左右に引く、ダブルタップで×1)">' + knobSvg(COLORS[i]) + '<span class="kt"><small>速さ</small><b class="kv mono"></b></span></div>' +
+      '<div class="knob" data-k="deg" role="slider" tabindex="0" aria-label="' + n + ' 劣化(ダブルタップで0)">' + knobSvg('#C8B98A') + '<span class="kt"><small>劣化</small><b class="kv mono"></b></span></div>' +
+      '<div class="row"><button class="key mute" data-a="mute" aria-pressed="false" aria-label="' + n + ' ミュート">M</button>' +
+      '<button class="key abs" data-a="abs" aria-pressed="false" aria-label="押しているあいだ ' + n + ' にほかの音を吸い込む">吸</button></div>' +
+    '</div><div class="fader" role="slider" tabindex="0" aria-label="' + n + ' 音量(ダブルタップで標準)"><div class="slot"></div><div class="unity"></div><div class="cap"></div></div></div>' +
+  '</div>';
+}
+function drawKnob(el, k, v) {
+  const K = KNOB[k], u = (v - K.min) / (K.max - K.min), ang = A0 + u * (A1 - A0);
+  const mid = A0 + ((K.mid - K.min) / (K.max - K.min)) * (A1 - A0);
+  el.querySelector('.arc').setAttribute('d', arcPath(mid, ang));
+  el.querySelector('.ptr').setAttribute('transform', 'rotate(' + ang.toFixed(1) + ' 32 32)');
 }
 function drawDeck(i) {
   const d = S.decks[i], el = $('d' + i);
   el.querySelector('.nm').textContent = d.src ? d.name || '(メモなし)' : '空';
-  el.querySelector('.ln').textContent = d.src ? d.seconds.toFixed(1) + 's' : '';
   el.querySelector('.tally').textContent = d.gen ? '世代' + d.gen : '';
-  el.querySelector('.empty').hidden = !!d.src;
-  el.querySelector('svg').style.visibility = d.src ? 'visible' : 'hidden';
-  const sp = el.querySelector('.spd');
-  sp.textContent = (d.speedSet >= 0 ? '+' : '') + d.speedSet.toFixed(2);
-  sp.classList.toggle('snap', Math.abs(Math.abs(d.speedSet) - 1) < 1e-6);
-  sp.setAttribute('aria-valuetext', d.speedSet.toFixed(2));
+  el.querySelector('.load').hidden = !!d.src;
+  el.querySelector('.win svg').style.visibility = d.src ? 'visible' : 'hidden';
+  const ks = el.querySelector('[data-k="spd"]'), kd = el.querySelector('[data-k="deg"]');
+  drawKnob(ks, 'spd', d.speedSet); drawKnob(kd, 'deg', d.degrade);
+  ks.querySelector('.kv').textContent = (d.speedSet < 0 ? '−' : '×') + Math.abs(d.speedSet).toFixed(2);
+  ks.classList.toggle('snap', SNAPS.includes(d.speedSet));
+  ks.setAttribute('aria-valuetext', d.speedSet.toFixed(2));
+  kd.querySelector('.kv').textContent = Math.round(d.degrade);
+  kd.setAttribute('aria-valuetext', String(Math.round(d.degrade)));
   const m = el.querySelector('.mute'); m.classList.toggle('on', d.mute); m.setAttribute('aria-pressed', String(d.mute));
   const a = el.querySelector('.abs'); a.classList.toggle('on', S.absorb === i); a.setAttribute('aria-pressed', String(S.absorb === i));
   el.classList.toggle('target', S.absorb === i);
   el.classList.toggle('muted', d.mute);
   el.classList.toggle('empty-deck', !d.src);
-  el.querySelector('.mech .lamp').setAttribute('fill', S.absorb === i ? '#8FB8E8' : '#3A2A18'); // ヘッドのランプ
-  const g = el.querySelector('.deg');
-  g.querySelector('.fill').style.width = d.degrade + '%';
-  g.querySelector('.v').textContent = Math.round(d.degrade);
-  g.setAttribute('aria-valuetext', Math.round(d.degrade) + '');
+  const f = el.querySelector('.fader'), p = posOf(d.vol);
+  f.style.setProperty('--p', p.toFixed(4)); f.style.setProperty('--u', posOf(VOL_DEF).toFixed(4));
+  f.setAttribute('aria-valuetext', Math.round(d.vol * 100) + '%');
   // ラベルは劣化と世代で黄ばむ(FIELD の棚と同じ考え方)
   const y = Math.min(1, (d.degrade / 100) * 0.6 + d.gen * 0.04);
   el.querySelector('.label').style.background = 'color-mix(in srgb, #EDE6D6 ' + Math.round((1 - y) * 100) + '%, #CDB27A)';
 }
 function drawAll() { for (let i = 0; i < 4; i++) drawDeck(i); drawBar(); document.body.classList.toggle('absorbing', S.absorb >= 0); }
 
-// リールの回転と巻き量・テープの揺れ(毎フレーム)
+// テープ窓のリールと位置(毎フレーム)
 let raf = 0, lastT = 0, lastPos = [0, 0, 0, 0];
 function kick() { if (!raf) raf = requestAnimationFrame(frame); }
 function frame(t) {
@@ -188,120 +200,152 @@ function frame(t) {
     const d = S.decks[i], el = $('d' + i);
     if (!d.src) continue;
     const pos = S.eng.pos[i] || 0, sp = S.eng.speed[i] || 0;
-    if (!G[i] || G[i].kind !== 'scrub') { S.angle[i][0] += sp * W_REF * dt * 57.3; S.angle[i][1] += sp * W_REF * dt * 57.3; }
+    S.angle[i][0] += sp * W_REF * dt * 57.3;
     if (Math.abs(sp) > 0.001) moving = true;
     const packs = el.querySelectorAll('.pack'), spokes = el.querySelectorAll('.spokes');
-    const rL = 18 + 24 * (1 - pos), rR = 18 + 24 * pos; // 左が送り出し、右が巻き取り
+    const rL = 6 + 9 * (1 - pos), rR = 6 + 9 * pos; // 左が送り出し、右が巻き取り
     packs[0].setAttribute('r', rL.toFixed(1)); packs[1].setAttribute('r', rR.toFixed(1));
-    spokes[0].setAttribute('transform', 'rotate(' + (S.angle[i][0] % 360).toFixed(1) + ' 60 72)');
-    spokes[1].setAttribute('transform', 'rotate(' + (S.angle[i][1] % 360).toFixed(1) + ' 160 72)');
-    // テープの道: 左のリール → ヘッド → 右のリール。劣化が強いと小刻みに揺れる
-    const j = d.degrade > 0 && Math.abs(sp) > 0.01 ? (Math.random() * 2 - 1) * 1.5 * (d.degrade / 100) : 0;
-    el.querySelector('.tp').setAttribute('d', 'M' + (60 - rL * 0.2).toFixed(1) + ' ' + (72 + rL).toFixed(1) + ' L100 ' + (122 + j).toFixed(1) + ' L120 ' + (122 - j).toFixed(1) + ' L' + (160 + rR * 0.2).toFixed(1) + ' ' + (72 + rR).toFixed(1));
-    // 吸い込みの世代: 吸い込み先が1周したら1つ数える
+    spokes[0].setAttribute('transform', 'rotate(' + (S.angle[i][0] % 360).toFixed(1) + ' 18 18)');
+    spokes[1].setAttribute('transform', 'rotate(' + (S.angle[i][0] % 360).toFixed(1) + ' 52 18)');
+    el.querySelector('.pf').setAttribute('width', (80 * pos).toFixed(1));
+    el.querySelector('.ph').setAttribute('x', (73 + 80 * pos).toFixed(1));
+    // 吸い込みの世代: 吸っているあいだにループが1周したら1つ数える
     if (S.absorb === i && Math.abs(sp) > 0.01 && ((sp > 0 && pos < lastPos[i] - 0.5) || (sp < 0 && pos > lastPos[i] + 0.5))) { d.gen++; drawDeck(i); saveState(); }
     lastPos[i] = pos;
   }
-  if (S.rec) moving = true;
-  if (moving || Object.values(G).some(Boolean)) raf = requestAnimationFrame(frame);
+  if (S.rec || Object.values(KG).some(Boolean)) moving = true;
+  if (moving) raf = requestAnimationFrame(frame);
 }
 
 // ---------- 指の操作 ----------
-const G = {}; // デッキごとの、いまの指(リール)
+const KG = {}; // 惰性で回っているツマミ
 function bindDecks() {
-  const box = $('decks');
-  box.innerHTML = [0, 1, 2, 3].map(deckHtml).join('');
+  $('decks').innerHTML = [0, 1, 2, 3].map(deckHtml).join('');
   for (let i = 0; i < 4; i++) bindDeck(i);
-  const relayout = () => { for (let i = 0; i < 4; i++) layoutHits(i); };
-  window.addEventListener('resize', relayout);
-  screen.orientation && screen.orientation.addEventListener && screen.orientation.addEventListener('change', () => setTimeout(relayout, 200));
-  setTimeout(relayout, 50);
+}
+function setSpeed(i, v, snap) {
+  const d = S.decks[i], old = d.speedSet;
+  v = Math.max(-2, Math.min(2, Math.round(v * 100) / 100));
+  if (snap) for (const s of SNAPS) if (Math.abs(v - s) < 0.06) v = s;
+  if (v !== old && SNAPS.some((s) => v === s || (old - s) * (v - s) < 0) && navigator.vibrate) navigator.vibrate(8);
+  d.speedSet = v;
+  send({ type: 'set', i, key: 'speedSet', value: v });
+  drawDeck(i); saveState(); kick();
+}
+function setDegrade(i, v) {
+  S.decks[i].degrade = Math.max(0, Math.min(100, Math.round(v)));
+  pushTape(i); drawDeck(i); saveState();
+}
+// ツマミ: 上か右へ引くと上がる(相対)。速く回して離すと、少しのあいだ惰性で回る。ダブルタップで基準に戻す
+function bindKnob(el, i, k) {
+  const K = KNOB[k], get = () => (k === 'spd' ? S.decks[i].speedSet : S.decks[i].degrade);
+  const set = (v) => (k === 'spd' ? setSpeed(i, v, true) : setDegrade(i, v));
+  let g = null, lastTap = 0;
+  el.addEventListener('pointerdown', (e) => {
+    if (g) return;
+    e.preventDefault(); el.setPointerCapture(e.pointerId);
+    if (KG[i + k]) { cancelAnimationFrame(KG[i + k]); KG[i + k] = 0; } // 惰性で回っていたら止める(指で押さえた)
+    g = { id: e.pointerId, x: e.clientX, y: e.clientY, raw: get(), moved: false, t: performance.now(), vel: 0, lx: e.clientX, ly: e.clientY };
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!g || g.id !== e.pointerId) return;
+    if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 6) return;
+    g.moved = true;
+    const now = performance.now(), dt = Math.max(0.004, (now - g.t) / 1000);
+    const dv = ((e.clientX - g.lx) - (e.clientY - g.ly)) * K.perPx;
+    g.raw = Math.max(K.min, Math.min(K.max, g.raw + dv));
+    g.vel = g.vel * 0.6 + (dv / dt) * 0.4;
+    g.t = now; g.lx = e.clientX; g.ly = e.clientY;
+    set(g.raw);
+  });
+  const end = (e) => {
+    if (!g || g.id !== e.pointerId) return;
+    const gg = g; g = null;
+    if (!gg.moved) {
+      const now = performance.now();
+      if (now - lastTap < 320) { set(K.home); if (navigator.vibrate) navigator.vibrate(8); lastTap = 0; } else lastTap = now;
+      return;
+    }
+    // 惰性: 速く回して離したときだけ(止めてから離したら惰性なし)
+    if (performance.now() - gg.t > 80 || Math.abs(gg.vel) < (K.max - K.min) * 0.15) return;
+    const vmax = (K.max - K.min) * 0.75; // はじいても飛びすぎないように
+    let raw = gg.raw, vel = Math.max(-vmax, Math.min(vmax, gg.vel)), t0 = performance.now();
+    const step = (t) => {
+      const dt = Math.min(0.05, (t - t0) / 1000); t0 = t;
+      const prev = raw;
+      raw = Math.max(K.min, Math.min(K.max, raw + vel * dt));
+      vel *= Math.exp(-dt / 0.2);
+      // ゆっくりになって吸着点を通ったら、そこで止まる
+      const stopAt = k === 'spd' && Math.abs(vel) < (K.max - K.min) * 0.6 ? SNAPS.find((s) => (prev - s) * (raw - s) <= 0 && prev !== s) : undefined;
+      if (stopAt !== undefined) { set(stopAt); KG[i + k] = 0; return; }
+      set(raw);
+      if (Math.abs(vel) > (K.max - K.min) * 0.02 && raw > K.min && raw < K.max) KG[i + k] = requestAnimationFrame(step); else KG[i + k] = 0;
+    };
+    KG[i + k] = requestAnimationFrame(step);
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('lostpointercapture', end);
+  el.addEventListener('keydown', (e) => {
+    const dir = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -1 : 0;
+    if (!dir) return;
+    e.preventDefault(); set(get() + dir * (k === 'spd' ? 0.05 : 5));
+  });
+}
+// フェーダー: つまみを上下に引く(相対。触っただけでは飛ばない)。ダブルタップで標準の音量
+function bindFader(el, i) {
+  let g = null, lastTap = 0;
+  const setP = (p) => { const d = S.decks[i]; d.vol = volOf(Math.max(0, Math.min(1, p))); send({ type: 'set', i, key: 'vol', value: d.vol }); drawDeck(i); saveState(); };
+  el.addEventListener('pointerdown', (e) => {
+    if (g) return;
+    e.preventDefault(); el.setPointerCapture(e.pointerId);
+    g = { id: e.pointerId, y: e.clientY, p: posOf(S.decks[i].vol), moved: false, h: el.querySelector('.slot').getBoundingClientRect().height || 200 };
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!g || g.id !== e.pointerId) return;
+    if (!g.moved && Math.abs(e.clientY - g.y) < 4) return;
+    g.moved = true;
+    setP(g.p - (e.clientY - g.y) / g.h);
+  });
+  const end = (e) => {
+    if (!g || g.id !== e.pointerId) return;
+    if (!g.moved) { const now = performance.now(); if (now - lastTap < 320) { setP(posOf(VOL_DEF)); lastTap = 0; } else lastTap = now; }
+    g = null;
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('lostpointercapture', end);
+  el.addEventListener('keydown', (e) => {
+    const dir = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
+    if (dir) { e.preventDefault(); setP(posOf(S.decks[i].vol) + dir * 0.05); }
+  });
+}
+// 吸: 押しているあいだだけ、ほかの3本の音をこのループに重ね録りする
+function setAbsorb(i, on) {
+  if (on) {
+    if (!S.decks[i].src) { toast('先に素材を入れてください'); return; }
+    if (S.absorb === i) return;
+    S.absorb = i; S.decks[i].gen++; lastPos[i] = S.eng.pos[i] || 0;
+  } else if (S.absorb !== i) return;
+  else S.absorb = -1;
+  pushMaster(); drawAll(); kick();
 }
 function bindDeck(i) {
   const el = $('d' + i);
-  // リール: 押さえる → 止まる、回す → スクラブ、離す → 惰性
-  el.querySelectorAll('.reelhit').forEach((h) => {
-    h.addEventListener('pointerdown', (e) => {
-      if (!S.decks[i].src || G[i] || e.width > 70) return; // てのひらは無視
-      e.preventDefault();
-      h.setPointerCapture(e.pointerId);
-      const r = h.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-      const g = G[i] = { id: e.pointerId, kind: 'wait', cx, cy, a: Math.atan2(e.clientY - cy, e.clientX - cx), t: performance.now(), w: 0, x0: e.clientX, y0: e.clientY, reel: Number(h.dataset.r) };
-      g.timer = setTimeout(() => { if (G[i] === g && g.kind === 'wait') { g.kind = 'hold'; send({ type: 'gesture', i, mode: 'hold' }); pressRing(e.clientX, e.clientY); } }, 60);
-      kick();
-    });
-    h.addEventListener('pointermove', (e) => {
-      const g = G[i];
-      if (!g || g.id !== e.pointerId) return;
-      const a = Math.atan2(e.clientY - g.cy, e.clientX - g.cx), now = performance.now();
-      let da = a - g.a; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
-      const dist = Math.hypot(e.clientX - g.x0, e.clientY - g.y0);
-      if (g.kind !== 'scrub' && dist < 6) return;
-      const dt = Math.max(0.004, (now - g.t) / 1000);
-      g.w = g.w * 0.5 + (da / dt) * 0.5; // 角速度(なめらかに)
-      g.a = a; g.t = now;
-      if (g.kind !== 'scrub') { clearTimeout(g.timer); g.kind = 'scrub'; }
-      const sp = Math.max(-4, Math.min(4, g.w / W_REF));
-      send({ type: 'gesture', i, mode: 'scrub', value: sp });
-      // 見た目のリールは指と一緒に回る
-      S.angle[i][0] += da * 57.3; S.angle[i][1] += da * 57.3;
-    });
-    const end = (e) => {
-      const g = G[i];
-      if (!g || g.id !== e.pointerId) return;
-      clearTimeout(g.timer);
-      delete G[i];
-      if (g.kind === 'scrub') {
-        // 最後の動きから時間が経っていたら、止めてから離したとみなす
-        const idle = performance.now() - g.t > 80;
-        send({ type: 'gesture', i, mode: 'coast', value: idle ? 0 : Math.max(-4, Math.min(4, g.w / W_REF)) });
-      } else send({ type: 'gesture', i, mode: 'run' });
-      kick();
-    };
-    h.addEventListener('pointerup', end);
-    h.addEventListener('pointercancel', end);
-    h.addEventListener('lostpointercapture', end);
-  });
   el.addEventListener('contextmenu', (e) => e.preventDefault());
-  // 速度: ‹ › は 0.05 ずつ(押し続けると連続)、数字を左右に引くと連続で変わる。±1 と 0 で吸着
-  const setSpeed = (v, fromDrag) => {
-    const d = S.decks[i], old = d.speedSet;
-    v = Math.max(-2, Math.min(2, Math.round(v * 100) / 100));
-    if (fromDrag) for (const s of [-1, 0, 1]) if (Math.abs(v - s) < 0.06) v = s;
-    if ((old < 1 && v >= 1) || (old > 1 && v <= 1) || (old > -1 && v <= -1) || (old < -1 && v >= -1) || (old !== 0 && v === 0)) if (navigator.vibrate) navigator.vibrate(8);
-    d.speedSet = v;
-    send({ type: 'set', i, key: 'speedSet', value: v });
-    drawDeck(i); saveState(); kick();
-  };
-  for (const [a, dv] of [['slow', -0.05], ['fast', 0.05]]) {
-    const b = el.querySelector('[data-a="' + a + '"]');
-    let timer = 0, n = 0;
-    const halt = () => { clearTimeout(timer); timer = 0; };
-    b.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      setSpeed(S.decks[i].speedSet + dv); n = 0;
-      const again = () => { setSpeed(S.decks[i].speedSet + dv); n++; timer = setTimeout(again, n > 8 ? 40 : 90); };
-      timer = setTimeout(again, 400);
-    });
-    b.addEventListener('pointerup', halt); b.addEventListener('pointercancel', halt); b.addEventListener('pointerleave', halt);
-    b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSpeed(S.decks[i].speedSet + dv); } });
-  }
-  relDrag(el.querySelector('.spd'), () => S.decks[i].speedSet, (v) => setSpeed(v, true), 4 / 300, { left: () => setSpeed(S.decks[i].speedSet - 0.05), right: () => setSpeed(S.decks[i].speedSet + 0.05) });
-  relDrag(el.querySelector('.deg'), () => S.decks[i].degrade, (v) => { S.decks[i].degrade = Math.max(0, Math.min(100, Math.round(v))); pushTape(i); drawDeck(i); saveState(); }, 100 / 150);
+  bindKnob(el.querySelector('[data-k="spd"]'), i, 'spd');
+  bindKnob(el.querySelector('[data-k="deg"]'), i, 'deg');
+  bindFader(el.querySelector('.fader'), i);
   el.querySelector('[data-a="mute"]').onclick = () => { const d = S.decks[i]; d.mute = !d.mute; send({ type: 'set', i, key: 'mute', value: d.mute }); drawDeck(i); saveState(); };
-  el.querySelector('[data-a="abs"]').onclick = () => {
-    if (!S.decks[i].src) { toast('先に素材を入れてください'); return; }
-    S.absorb = S.absorb === i ? -1 : i;
-    pushMaster(); drawAll();
-    toast(S.absorb === i ? 'L' + (i + 1) + ' がほかのループを吸い込み中 — 前の音は1周ごとに' + Math.round(S.fb * 100) + '%残る' : '吸い込みを止めました', 3500);
-  };
-  el.querySelector('[data-a="more"]').onclick = () => openSheet(i);
+  const ab = el.querySelector('[data-a="abs"]');
+  ab.addEventListener('pointerdown', (e) => { e.preventDefault(); try { ab.setPointerCapture(e.pointerId); } catch (x) { /* なし */ } setAbsorb(i, true); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) ab.addEventListener(ev, () => setAbsorb(i, false));
+  ab.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setAbsorb(i, true); } });
+  ab.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') setAbsorb(i, false); });
   el.querySelector('[data-a="load"]').onclick = () => openPick(i);
-  // ラベルの長押しでも詳細(リールでは開かない)
+  // ラベル: 長押しで素材とテープ。空ならタップで素材を選ぶ
   const label = el.querySelector('.label');
-  let lp = 0;
-  label.addEventListener('pointerdown', (e) => { lp = setTimeout(() => { pressRing(e.clientX, e.clientY); openSheet(i); }, 500); });
+  let lp = 0, fired = false;
+  label.addEventListener('pointerdown', (e) => { fired = false; lp = setTimeout(() => { fired = true; pressRing(e.clientX, e.clientY); openSheet(i); }, 450); });
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) label.addEventListener(ev, () => clearTimeout(lp));
+  label.addEventListener('click', () => { if (fired) return; if (!S.decks[i].src) openPick(i); else toast('長押しで素材とテープ'); });
+  label.addEventListener('keydown', (e) => { if (e.key === 'Enter') openSheet(i); });
 }
 function pressRing(x, y) {
   const r = document.createElement('div');
@@ -333,16 +377,11 @@ function relDrag(el, get, set, perPx, taps) {
 
 // ---------- 上のバー ----------
 function drawBar() {
-  for (const [id, v] of [['b-fb', S.fb], ['b-vol', S.master]]) {
-    $(id).querySelector('.v').textContent = Math.round(v * 100) + '%';
-    $(id).querySelector('.fill').style.width = v * 100 + '%';
-    $(id).setAttribute('aria-valuetext', Math.round(v * 100) + '%');
-  }
+  const f = document.querySelector('#sess [data-s="fb"]');
+  if (f) { f.querySelector('.v').textContent = Math.round(S.fb * 100) + '%'; f.querySelector('.fill').style.width = (S.fb / 0.95) * 100 + '%'; f.setAttribute('aria-valuetext', Math.round(S.fb * 100) + '%'); }
 }
 function bindBar() {
-  relDrag($('b-fb'), () => S.fb, (v) => { S.fb = Math.max(0, Math.min(0.95, v)); pushMaster(); drawBar(); }, 1 / 140);
-  relDrag($('b-vol'), () => S.master, (v) => { S.master = Math.max(0, Math.min(1.5, v)); pushMaster(); drawBar(); }, 1 / 140);
-  $('b-sess').onclick = openSess;
+  $('b-menu').onclick = openSess;
   // REC: タップで始める。止めるのは長押し(演奏中にうっかり止めないように)
   const rec = $('b-rec');
   let hold = 0, swallow = false;
@@ -400,7 +439,7 @@ async function startRec2() {
   w.onerror = (e) => { if (S.rec === rec) abortRec('録音係が動きません: ' + (e.message || 'エラー')); };
   w.postMessage({ type: 'start', base, codeBase, sampleRate: sr, createdAt, stemsPre: S.stemsPre, maxFrames: S.rec.max, port: ch.port2 }, [ch.port2]);
   send({ type: 'rec', on: true, port: ch.port1 }, [ch.port1]);
-  $('b-rec').classList.add('live'); $('b-reel').classList.add('spin'); $('b-time').classList.add('lit');
+  $('b-rec').classList.add('live'); $('b-time').classList.add('lit');
   holdScreen(true);
   recTick();
   kick();
@@ -420,7 +459,7 @@ async function abortRec(msg, salvage) {
   send({ type: 'rec', on: false });
   try { r.w.terminate(); } catch (e) { /* 済み */ }
   S.rec = null;
-  $('b-rec').classList.remove('live', 'holding'); $('b-reel').classList.remove('spin'); $('b-time').classList.remove('lit', 'warn');
+  $('b-rec').classList.remove('live', 'holding'); $('b-time').classList.remove('lit', 'warn');
   setFlip(0);
   toast(msg, 5000);
   if (salvage) setTimeout(() => recoverRecordings((b) => S.rec && S.rec.base === b).then((n) => { if (n) toast('FIELD の棚に入れました(' + shortCode(r.codeBase + '_mix').replace(/ mix$/, '') + ')', 4000); }).catch(() => {}), 500);
@@ -431,7 +470,7 @@ async function finishRec(m) {
   send({ type: 'rec', on: false });
   r.w.terminate();
   S.rec = null;
-  $('b-rec').classList.remove('live'); $('b-reel').classList.remove('spin'); $('b-time').classList.remove('lit', 'warn');
+  $('b-rec').classList.remove('live'); $('b-time').classList.remove('lit', 'warn');
   setFlip(0);
   try {
     const memo = ['ループ 全体'].concat(r.names.map((nm, k) => 'ループ L' + (k + 1) + (nm ? ' ' + nm : '')));
@@ -463,30 +502,19 @@ function recTick() {
 function openSheet(i) {
   const d = S.decks[i], sh = $('sheet');
   $('sess').hidden = true;
-  sh.style.left = i % 2 ? 'auto' : '0'; sh.style.right = i % 2 ? '0' : 'auto';
+  sh.style.left = i < 2 ? 'auto' : '0'; sh.style.right = i < 2 ? '0' : 'auto'; // 押したチャンネルを隠さない側に
   const seg = (k, opts, cur) => '<div class="seg" data-k="' + k + '">' + opts.map(([v, t]) => '<button data-v="' + v + '" class="' + (String(cur) === String(v) ? 'on' : '') + '">' + t + '</button>').join('') + '</div>';
-  sh.innerHTML = '<h2>L' + (i + 1) + ' の詳細<button class="key" data-x="1" aria-label="閉じる">×</button></h2>' +
-    '<div class="strip lcd" data-s="vol" role="slider" tabindex="0" aria-label="音量"><b>音量</b><span class="v"></span><div class="fill"></div></div>' +
-    '<div class="strip lcd" data-s="pan" role="slider" tabindex="0" aria-label="パン"><b>パン</b><span class="v"></span><div class="fill"></div></div>' +
-    '<div class="opt"><span>テープ</span>' + seg('tape', TAPES, d.tape) + '</div>' +
-    '<div class="opt"><span>押さえて止まるまで</span>' + seg('holdTime', STOPS.map((s) => [s, s + '秒']), d.holdTime) + '</div>' +
-    '<div class="opt"><span>吸い込み先のとき、自分の音も鳴らす</span>' + seg('inMix', [[true, 'はい'], [false, 'いいえ']], d.inMix) + '</div>' +
-    '<div class="opt"><button class="key" data-act="pick">素材を替える</button><button class="key" data-act="reset"' + (d.gen ? '' : ' disabled') + '>元の素材に戻す</button><button class="key" data-act="clear">空にする</button></div>';
-  const draw = () => {
-    const v = sh.querySelector('[data-s="vol"]'), p = sh.querySelector('[data-s="pan"]');
-    v.querySelector('.v').textContent = Math.round(d.vol * 100) + '%'; v.querySelector('.fill').style.width = Math.min(100, d.vol * 100 / 1.2) + '%';
-    p.querySelector('.v').textContent = d.pan === 0 ? '中央' : (d.pan < 0 ? '左 ' : '右 ') + Math.round(Math.abs(d.pan) * 100); p.querySelector('.fill').style.width = ((d.pan + 1) / 2) * 100 + '%';
-  };
-  relDrag(sh.querySelector('[data-s="vol"]'), () => d.vol, (x) => { d.vol = Math.max(0, Math.min(1.2, x)); send({ type: 'set', i, key: 'vol', value: d.vol }); draw(); saveState(); }, 1.2 / 200);
-  relDrag(sh.querySelector('[data-s="pan"]'), () => d.pan, (x) => { d.pan = Math.max(-1, Math.min(1, Math.abs(x) < 0.05 ? 0 : x)); send({ type: 'set', i, key: 'pan', value: d.pan }); draw(); saveState(); }, 2 / 200);
-  draw();
+  sh.innerHTML = '<h2>L' + (i + 1) + ' ' + (d.src ? (d.name || '').replace(/[<>&"]/g, '') : '空') + '<button class="key" data-x="1" aria-label="閉じる">×</button></h2>' +
+    '<div class="opt"><span>テープの種類(劣化のかかり方)</span>' + seg('tape', TAPES, d.tape) + '</div>' +
+    '<div class="opt"><button class="key main" data-act="pick">' + (d.src ? '素材を替える' : '素材を入れる') + '</button>' +
+    (d.src ? '<button class="key" data-act="reset"' + (d.gen ? '' : ' disabled') + '>元の素材に戻す</button><button class="key" data-act="clear">空にする</button>' : '') + '</div>';
   sh.onclick = async (e) => {
     if (e.target.closest('[data-x]')) { sh.hidden = true; return; }
     const b = e.target.closest('.seg[data-k] button');
     if (b) {
-      const k = b.parentElement.dataset.k, raw = b.dataset.v, v = k === 'tape' ? raw : k === 'inMix' ? raw === 'true' : Number(raw);
+      const k = b.parentElement.dataset.k, v = b.dataset.v;
       d[k] = v;
-      if (k === 'tape') pushTape(i); else send({ type: 'set', i, key: k, value: v });
+      pushTape(i);
       b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
       saveState(); drawDeck(i); return;
     }
@@ -523,7 +551,7 @@ async function openPick(i) {
   if (cur) await choose(cur.id, S.decks[i].src);
   else if (!P.take) drawWave();
 }
-function closePick() { stopAud(); $('pick').hidden = true; $('play').hidden = false; setTimeout(() => { for (let i = 0; i < 4; i++) layoutHits(i); }, 30); }
+function closePick() { stopAud(); $('pick').hidden = true; $('play').hidden = false; }
 function drawList() {
   const f = P.filter, list = P.list.filter((t) => f === 'all' || (f === 'raw' && !t.worked) || (f === 'worked' && t.worked && t.mode !== 'loop') || (f === 'loop' && t.mode === 'loop'));
   $('p-empty').hidden = P.list.length > 0;
@@ -660,12 +688,16 @@ async function openSess() {
   try { list = (await getSetting('loop:sessions')) || []; } catch (e) { list = []; }
   const stats = S.ctx && S.ctx.playoutStats ? '音切れ(バッファ不足)の回数: ' + (S.ctx.playoutStats.fallbackFramesEvents ?? '—') : '音切れの回数: このブラウザでは測れません';
   const lat = S.ctx ? '出力の遅れ: 約' + Math.round(((S.ctx.baseLatency || 0) + (S.ctx.outputLatency || 0)) * 1000) + 'ms' : '';
-  sh.innerHTML = '<h2>セッション<button class="key" data-x="1" aria-label="閉じる">×</button></h2>' +
+  sh.innerHTML = '<h2>メニュー<button class="key" data-x="1" aria-label="閉じる">×</button></h2>' +
+    '<div class="strip lcd" data-s="fb" role="slider" tabindex="0" aria-label="吸い込むとき前の音を1周ごとに残す割合"><b>吸うとき前の音を残す</b><span class="v"></span><div class="fill"></div></div>' +
+    '<h3>セッション</h3>' +
     '<div class="slist">' + (list.length ? list.map((s) => '<div class="srow"><button class="key" data-load="' + s.id + '">' + s.name.replace(/[<>&"]/g, '') + '</button><button class="key" data-del="' + s.id + '" aria-label="消す">✕</button></div>').join('') : '<p class="muted">保存したセッションはまだありません</p>') + '</div>' +
     '<div class="opt"><button class="key main" data-act="save"' + (list.length >= 8 ? ' disabled' : '') + '>今の状態を保存(最大8)</button></div>' +
     '<div class="opt"><span>ステムも棚に入れる</span><div class="seg" data-k="stemsShelf"><button data-v="true" class="' + (S.stemsShelf ? 'on' : '') + '">はい</button><button data-v="false" class="' + (!S.stemsShelf ? 'on' : '') + '">いいえ(全体だけ)</button></div></div>' +
     '<div class="opt"><span>ステムの録り方</span><div class="seg" data-k="stemsPre"><button data-v="false" class="' + (!S.stemsPre ? 'on' : '') + '">音量・劣化のあと</button><button data-v="true" class="' + (S.stemsPre ? 'on' : '') + '">劣化のあと・音量の前</button></div></div>' +
     '<p class="muted">' + lat + '<br>' + stats + '<br>' + VERSION + ' <button class="key" data-act="update">更新を確かめる</button></p>';
+  relDrag(sh.querySelector('[data-s="fb"]'), () => S.fb, (v) => { S.fb = Math.max(0, Math.min(0.95, v)); pushMaster(); drawBar(); }, 0.95 / 200);
+  drawBar();
   sh.onclick = async (e) => {
     if (e.target.closest('[data-x]')) { sh.hidden = true; return; }
     const sb = e.target.closest('.seg[data-k] button');
@@ -759,7 +791,7 @@ async function boot() {
       S.autoRate = st.rate || 0;
       S.decks = (st.decks || []).slice(0, 4).map((d) => Object.assign(blankDeck(), d));
       while (S.decks.length < 4) S.decks.push(blankDeck());
-      S.master = st.master ?? 0.9; S.fb = st.fb ?? 0.7; S.absorb = -1; S.stemsPre = !!st.stemsPre; S.stemsShelf = st.stemsShelf !== false;
+      S.master = 0.9; S.fb = st.fb ?? 0.7; S.absorb = -1; S.stemsPre = !!st.stemsPre; S.stemsShelf = st.stemsShelf !== false;
     }
   } catch (e) { $('start-note').textContent = 'FIELD のデータを読めません: ' + errText(e); }
   drawAll();
@@ -781,7 +813,6 @@ async function boot() {
       $('start').hidden = true;
       holdScreen(true);
       drawAll(); kick();
-      for (let i = 0; i < 4; i++) layoutHits(i);
       // 落ちて残った録音があれば棚へ
       const n = await recoverRecordings((base) => S.rec && S.rec.base === base);
       if (n) toast('前回の録音を FIELD の棚に入れました(' + n + '回分)', 4000);

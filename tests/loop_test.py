@@ -39,14 +39,6 @@ def start(page):
     page.wait_for_function("document.getElementById('start').hidden", timeout=15000)
     time.sleep(0.3)
 
-def load(page, deck, take_id, sel=None):
-    page.locator(f'#d{deck} [data-a="load"]').click() if page.is_visible(f'#d{deck} .empty') else page.evaluate(f"document.querySelector('#d{deck} [data-a=more]').click()") or page.click('#sheet [data-act="pick"]')
-    page.wait_for_selector('#pick:not([hidden])')
-    page.click(f'#p-list [data-id="{take_id}"]'); time.sleep(0.3)
-    if sel: page.evaluate(f"(() => {{ const P = window.__loopP; }})()")
-    page.click('#p-load')
-    page.wait_for_selector('#play:not([hidden])'); time.sleep(0.4)
-
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
     ctx = b.new_context(viewport={'width': 851, 'height': 393}, device_scale_factor=2.75, has_touch=True)
@@ -61,9 +53,11 @@ with sync_playwright() as p:
     page.evaluate(MAKE, ['m3', 'FR_20261215_003', 1.5, 440, 1, 1])
     start(page)
 
-    check('4つのデッキ', page.locator('.deck').count() == 4)
-    check('空のデッキに「素材を入れる」', page.locator('.empty:not([hidden])').count() == 4)
+    check('4本のチャンネル', page.locator('.deck').count() == 4)
+    check('空のチャンネルに「＋ 素材」', page.locator('.load:not([hidden])').count() == 4)
     check('横持ちで画面に収まる(はみ出さない)', page.evaluate('document.scrollingElement.scrollHeight') <= 393 and page.evaluate("document.getElementById('decks').getBoundingClientRect().bottom") <= 393)
+    small = page.evaluate("""[...document.querySelectorAll('#play .kv, #play .label, #play .key')].filter(e => e.offsetParent).map(e => parseFloat(getComputedStyle(e).fontSize)).filter(x => x < 12).length""")
+    check('演奏画面の文字は12px以上', small == 0, small)
 
     # 素材を入れる(FIELD の棚から)
     page.locator('#d0 [data-a="load"]').click()
@@ -71,101 +65,123 @@ with sync_playwright() as p:
     check('FIELD の棚の素材が並ぶ(新しい順)', page.locator('#p-list .prow-item').count() == 3 and page.locator('#p-list .prow-item').first.get_attribute('data-id') == 'm1')
     page.click('#p-list [data-id="m1"]'); time.sleep(0.3)
     check('長い素材は頭の30秒が選ばれる', '30.0秒' in page.text_content('#p-len'), page.text_content('#p-len'))
-    # 終わりを伸ばすと始まりがついてくる(最大30秒)
     page.click('#p-pick button[data-p="1"]')
     for _ in range(5): page.click('#pick .key[data-d="1"]')
-    sel = page.evaluate("window.__loopPick && window.__loopPick()")
     check('30秒を超えると反対側がついてくる', '30.0秒' in page.text_content('#p-len'), page.text_content('#p-len'))
     page.click('#p-play'); time.sleep(0.5)
     check('試聴できる', page.text_content('#p-play') == 'STOP' and not page.is_hidden('#p-ph'))
     page.click('#p-play')
     page.click('#p-load'); page.wait_for_selector('#play:not([hidden])'); time.sleep(0.5)
-    check('デッキ1に入る', page.evaluate(S + '.decks[0].src.id') == 'm1' and abs(page.evaluate(S + '.decks[0].seconds') - 30) < 0.1, page.evaluate(S + '.decks[0].seconds'))
+    check('L1 に入る', page.evaluate(S + '.decks[0].src.id') == 'm1' and abs(page.evaluate(S + '.decks[0].seconds') - 30) < 0.1, page.evaluate(S + '.decks[0].seconds'))
     p0 = page.evaluate(S + '.eng.pos[0]'); time.sleep(0.6); p1 = page.evaluate(S + '.eng.pos[0]')
     check('テープが回って進む', p1 > p0 and page.evaluate(S + '.eng.peak[0]') > 0.05, (p0, p1))
-
-    # 短い素材をデッキ2・3へ
     for d, t in [(1, 'm2'), (2, 'm3')]:
         page.locator(f'#d{d} [data-a="load"]').click(); page.wait_for_selector('#pick:not([hidden])')
         page.click(f'#p-list [data-id="{t}"]'); time.sleep(0.2); page.click('#p-load'); page.wait_for_selector('#play:not([hidden])'); time.sleep(0.3)
     check('3本が鳴る', sum(1 for x in page.evaluate(S + '.eng.peak') if x > 0.05) == 3, page.evaluate(S + '.eng.peak'))
     check('継ぎ目のクロスフェードで少し短くなる(2秒の素材)', 1.9 < page.evaluate(S + '.decks[1].seconds') <= 2.0, page.evaluate(S + '.decks[1].seconds'))
+    check('空のチャンネルの操作は薄い', float(page.evaluate("getComputedStyle(document.querySelector('#d3 .body')).opacity")) < 0.5)
 
-    # 速度: › で +0.05、数字を引くと連続、±1 で吸着
-    page.click('#d0 [data-a="fast"]'); time.sleep(0.1)
-    check('› で 0.05 速く', abs(page.evaluate(S + '.decks[0].speedSet') - 1.05) < 1e-6)
-    sp = page.locator('#d0 .spd').bounding_box()
-    page.mouse.move(sp['x'] + sp['width'] / 2, sp['y'] + 20); page.mouse.down(); page.mouse.move(sp['x'] + sp['width'] / 2 - 160, sp['y'] + 20, steps=10); page.mouse.up()
+    def drag(sel, dx, dy, steps=12, pause=0.0):
+        bx = page.locator(sel).bounding_box(); x, y = bx['x'] + bx['width'] / 2, bx['y'] + bx['height'] / 2
+        page.mouse.move(x, y); page.mouse.down(); page.mouse.move(x + dx, y + dy, steps=steps)
+        if pause: time.sleep(pause)
+        page.mouse.up()
+    def dbl(sel):
+        page.click(sel); time.sleep(0.08); page.click(sel)
+
+    # 速さのツマミ: 上に引くと速く、下に引くと遅く・逆回転。1・0・−1 で吸着。ダブルタップで ×1
+    drag('#d0 [data-k="spd"]', 0, -20, pause=0.2)
     v = page.evaluate(S + '.decks[0].speedSet')
-    check('数字を左に引くと遅くなり、逆回転まで行ける', v < 0, v)
-    page.mouse.move(sp['x'] + sp['width'] / 2, sp['y'] + 20); page.mouse.down(); page.mouse.move(sp['x'] + sp['width'] / 2 + (1 - v) / (4 / 300) + 3, sp['y'] + 20, steps=10); page.mouse.up()
-    check('1.00 に吸着', page.evaluate(S + '.decks[0].speedSet') == 1, page.evaluate(S + '.decks[0].speedSet'))
-    time.sleep(0.4)
+    check('上に引くと速くなる', v > 1.05, v)
+    drag('#d0 [data-k="spd"]', 0, 160, steps=20, pause=0.2)
+    v = page.evaluate(S + '.decks[0].speedSet')
+    check('下に引くと逆回転まで行ける', v < 0, v)
+    dbl('#d0 [data-k="spd"]'); time.sleep(0.1)
+    check('ダブルタップで ×1.00', page.evaluate(S + '.decks[0].speedSet') == 1)
+    drag('#d0 [data-k="spd"]', 0, 65 * 1.0 * 0 + 66, steps=20, pause=0.2) # 1.0 → 0 付近
+    v = page.evaluate(S + '.decks[0].speedSet')
+    check('0 で吸着して止まる', v == 0, v)
+    time.sleep(0.8)
+    check('テープも止まる', abs(page.evaluate(S + '.eng.speed[0]')) < 0.02, page.evaluate(S + '.eng.speed[0]'))
+    check('表示も ×0.00', page.text_content('#d0 [data-k="spd"] .kv').endswith('0.00'))
+    dbl('#d0 [data-k="spd"]'); time.sleep(0.6)
     check('テープの速さが設定に追いつく', abs(page.evaluate(S + '.eng.speed[0]') - 1) < 0.02, page.evaluate(S + '.eng.speed[0]'))
+    # 速く回して離すと、少し惰性で回る
+    drag('#d0 [data-k="spd"]', 0, -40, steps=3)
+    v1 = page.evaluate(S + '.decks[0].speedSet'); time.sleep(0.6); v2 = page.evaluate(S + '.decks[0].speedSet')
+    check('速く回して離すと惰性で少し進む', v2 > v1 + 0.02, (v1, v2))
+    dbl('#d0 [data-k="spd"]')
 
-    # リール: 押さえる → 止まる、離す → 戻る
-    hit = page.locator('#d0 .reelhit').first.bounding_box()
-    cx, cy = hit['x'] + hit['width'] / 2, hit['y'] + hit['height'] / 2
-    page.mouse.move(cx, cy); page.mouse.down(); time.sleep(0.8)
-    check('押さえると止まる(0.5秒で減速)', abs(page.evaluate(S + '.eng.speed[0]')) < 0.02, page.evaluate(S + '.eng.speed[0]'))
-    page.mouse.up(); time.sleep(0.6)
-    check('離すと走り出す', abs(page.evaluate(S + '.eng.speed[0]') - 1) < 0.05, page.evaluate(S + '.eng.speed[0]'))
-    # 回す → スクラブ(反時計回りで逆向き)
-    R = hit['width'] * 0.35
-    page.mouse.move(cx + R, cy); page.mouse.down()
-    speeds = []
-    for k in range(1, 25):
-        a = -k * 0.25
-        page.mouse.move(cx + R * math.cos(a), cy + R * math.sin(a)); time.sleep(0.02)
-        if k > 8: speeds.append(page.evaluate(S + '.eng.speed[0]'))
-    check('反時計回りに回すと逆向きに鳴る', min(speeds) < -0.5, [round(x, 2) for x in speeds[-4:]])
-    page.mouse.up(); time.sleep(0.15)
-    s1 = page.evaluate(S + '.eng.speed[0]'); time.sleep(1.5); s2 = page.evaluate(S + '.eng.speed[0]')
-    check('離すと惰性で、ゆっくり設定速度へ戻る', s1 < 0.3 and s2 > s1 and abs(s2 - 1) < 0.6, (round(s1, 2), round(s2, 2)))
+    # 劣化のツマミ
+    drag('#d1 [data-k="deg"]', 0, -150, steps=15, pause=0.2)
+    check('劣化を上げる', page.evaluate(S + '.decks[1].degrade') > 60, page.evaluate(S + '.decks[1].degrade'))
+    check('劣化の数字が読める(塗りに埋もれない)', page.text_content('#d1 [data-k="deg"] .kv') == str(page.evaluate(S + '.decks[1].degrade')))
 
-    # ミュート・劣化度・吸い込み
+    # フェーダー: 触っただけでは飛ばない。下げると音が小さく
+    page.click('#d2 .fader'); time.sleep(0.1)
+    check('フェーダーに触っただけでは飛ばない', abs(page.evaluate(S + '.decks[2].vol') - 0.8) < 1e-6)
+    cap = page.locator('#d2 .fader .cap').bounding_box()
+    page.mouse.move(cap['x'] + 20, cap['y'] + 10); page.mouse.down(); page.mouse.move(cap['x'] + 20, cap['y'] + 400, steps=10); page.mouse.up(); time.sleep(0.4)
+    check('フェーダーを下まで下げると無音', page.evaluate(S + '.decks[2].vol') == 0 and page.evaluate(S + '.eng.peak[2]') < 0.01, page.evaluate(S + '.decks[2].vol'))
+    dbl('#d2 .fader'); time.sleep(0.1)
+    check('ダブルタップで標準の音量', abs(page.evaluate(S + '.decks[2].vol') - 0.8) < 1e-3, page.evaluate(S + '.decks[2].vol'))
+    # 2本の指で2本のフェーダーを同時に動かす
+    cdp = ctx.new_cdp_session(page)
+    a = page.locator('#d0 .fader .cap').bounding_box(); bb = page.locator('#d1 .fader .cap').bounding_box()
+    pts = lambda dy: [{'x': a['x'] + 20, 'y': a['y'] + 10 + dy, 'id': 1}, {'x': bb['x'] + 20, 'y': bb['y'] + 10 + dy, 'id': 2}]
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': pts(0)})
+    for k in range(1, 9): cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': pts(k * 10)})
+    cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+    time.sleep(0.2)
+    v0, v1 = page.evaluate(S + '.decks[0].vol'), page.evaluate(S + '.decks[1].vol')
+    check('2本の指で2本のフェーダーを同時に下げられる', v0 < 0.6 and v1 < 0.6, (v0, v1))
+    dbl('#d0 .fader'); dbl('#d1 .fader')
+
+    # ミュート
     page.click('#d2 [data-a="mute"]'); time.sleep(0.4)
     check('ミュートで暗くなり音が消える', 'muted' in page.get_attribute('#d2', 'class') and page.evaluate(S + '.eng.peak[2]') < 0.01)
     page.click('#d2 [data-a="mute"]')
-    dg = page.locator('#d1 .deg').bounding_box()
-    page.mouse.move(dg['x'] + 10, dg['y'] + 20); page.mouse.down(); page.mouse.move(dg['x'] + 130, dg['y'] + 20, steps=8); page.mouse.up()
-    check('劣化度を引いて上げる', page.evaluate(S + '.decks[1].degrade') > 60, page.evaluate(S + '.decks[1].degrade'))
-    page.click('#d1 [data-a="abs"]'); time.sleep(2.5)
-    check('吸い込み先は青い枠', 'target' in page.get_attribute('#d1', 'class'))
+
+    # 吸: 押しているあいだだけ吸い込む
+    ab = page.locator('#d1 [data-a="abs"]').bounding_box()
+    page.mouse.move(ab['x'] + 10, ab['y'] + 10); page.mouse.down(); time.sleep(2.5)
+    check('押しているあいだは吸い込み先(青い点線)', 'target' in page.get_attribute('#d1', 'class') and page.evaluate(S + '.absorb') == 1)
     check('吸い込むと中身が書き換わる', page.evaluate(S + '.eng.dirty[1]') is True)
-    check('1周ごとに世代が増える', page.evaluate(S + '.decks[1].gen') >= 1, page.evaluate(S + '.decks[1].gen'))
-    page.click('#d1 [data-a="abs"]')
-    time.sleep(0.4)
-    check('「残す」は吸い込み先がないと薄い', page.evaluate("getComputedStyle(document.getElementById('b-fb')).opacity") < '0.6')
-    # 元の素材に戻す
-    page.click('#d1 [data-a="more"]')
+    check('世代が増える', page.evaluate(S + '.decks[1].gen') >= 2, page.evaluate(S + '.decks[1].gen'))
+    page.mouse.up(); time.sleep(0.2)
+    check('離すと吸い込みが止まる', page.evaluate(S + '.absorb') == -1 and 'target' not in page.get_attribute('#d1', 'class'))
+    page.click('#d3 .label'); time.sleep(0.3)
+    check('空のラベルをタップで素材選び', not page.is_hidden('#pick'))
+    page.click('#p-close')
+
+    # ラベル長押し: 元の素材に戻す・テープの種類
+    lb = page.locator('#d1 .label').bounding_box()
+    page.mouse.move(lb['x'] + 40, lb['y'] + 10); page.mouse.down(); time.sleep(0.7); page.mouse.up()
+    check('ラベル長押しで素材とテープ', not page.is_hidden('#sheet') and page.locator('#sheet .seg[data-k="tape"] button').count() == 4)
     page.click('#sheet [data-act="reset"]'); time.sleep(0.8)
     check('元の素材に戻すと世代0・書き換えなし', page.evaluate(S + '.decks[1].gen') == 0 and page.evaluate(S + '.eng.dirty[1]') is False)
-    page.click('#d1 [data-a="abs"]'); time.sleep(2.3); page.click('#d1 [data-a="abs"]')
+    page.mouse.move(ab['x'] + 10, ab['y'] + 10); page.mouse.down(); time.sleep(1.5); page.mouse.up()
     check('もう一度吸い込める', page.evaluate(S + '.decks[1].gen') >= 1)
     # 速く回しながら・残す 95% で吸い込んでも、音があふれない(NaN にならない)
     page.evaluate("(() => { const S = window.__loop.S; S.fb = 1; })()")
-    page.click('#d1 [data-a="fast"]')
-    for _ in range(25): page.click('#d1 [data-a="fast"]')
-    page.click('#d1 [data-a="abs"]'); time.sleep(4); page.click('#d1 [data-a="abs"]')
+    drag('#d1 [data-k="spd"]', 0, -70, pause=0.2)
+    page.mouse.move(ab['x'] + 10, ab['y'] + 10); page.mouse.down(); time.sleep(4); page.mouse.up()
     mx = page.evaluate('''(async () => { const S = window.__loop.S; const len = S.eng.len[1]; const L = new Float32Array(len), R = new Float32Array(len);
       const d = await new Promise((res) => { const id = 7; const h = (e) => { if (e.data.type === 'dump' && e.data.id === id) { S.node.port.removeEventListener('message', h); res(e.data.data); } };
         S.node.port.addEventListener('message', h); S.node.port.postMessage({ type: 'dump', i: 1, id, L, R }, [L.buffer, R.buffer]); });
       let m = 0, bad = 0; for (const x of d.L) { if (!(x === x)) bad++; else if (Math.abs(x) > m) m = Math.abs(x); } return [m, bad, d.L.length]; })()''')
     check('速く吸い込んでもあふれない', mx[1] == 0 and mx[0] <= 1.0 and mx[0] > 0.05, mx)
-    page.evaluate("(() => { window.__loop.S.decks[1].speedSet = 1; })()"); page.click('#d1 [data-a="slow"]'); page.click('#d1 [data-a="fast"]')
-    check('空のデッキの操作は薄い', page.evaluate("getComputedStyle(document.querySelector('#d3 .ctrl')).opacity") < '0.5')
-
-    # 詳細(長押し / …)
-    page.click('#d0 [data-a="more"]')
-    check('詳細が開く', not page.is_hidden('#sheet') and page.locator('#sheet .seg[data-k="tape"] button').count() == 4)
+    dbl('#d1 [data-k="spd"]')
+    lb = page.locator('#d0 .label').bounding_box()
+    page.mouse.move(lb['x'] + 40, lb['y'] + 10); page.mouse.down(); time.sleep(0.7); page.mouse.up()
     page.click('#sheet .seg[data-k="tape"] button[data-v="pico"]')
     check('テープの種類を選べる', page.evaluate(S + '.decks[0].tape') == 'pico')
     page.click('#sheet [data-x]')
 
     # 録音: 全体 + ステム → FIELD の棚へ
     page.click('#b-rec'); time.sleep(3.0)
-    check('録音中は REC が点滅・リールが回る', 'live' in page.get_attribute('#b-rec', 'class') and 'spin' in page.get_attribute('#b-reel', 'class'))
+    check('録音中は REC が点滅・カウンターが光る', 'live' in page.get_attribute('#b-rec', 'class') and 'lit' in page.get_attribute('#b-time', 'class'))
     check('カウンターが進む', page.text_content('#b-time').replace(':', '') >= '0002', page.text_content('#b-time'))
     page.click('#b-rec'); time.sleep(0.3)
     check('タップでは止まらない(長押しで止める)', page.evaluate(S + '.rec') is not None)
@@ -196,7 +212,7 @@ with sync_playwright() as p:
     check('録音のあいだも音は続いていた', page.evaluate(S + '.eng.peak[0]') > 0.01)
 
     # セッション: 名前をつけて保存
-    page.click('#b-sess'); page.wait_for_selector('#sess:not([hidden])')
+    page.click('#b-menu'); page.wait_for_selector('#sess:not([hidden])')
     page.click('#sess [data-act="save"]'); time.sleep(1.0)
     check('セッションを保存', page.locator('#sess [data-load]').count() == 1)
     page.click('#sess [data-x]')
@@ -210,7 +226,7 @@ with sync_playwright() as p:
     time.sleep(0.5)
     check('戻ったあとも鳴る', page.evaluate(S + '.eng.peak[0]') > 0.01)
     # 名前つきのセッションを読み込む
-    page.click('#b-sess'); page.wait_for_selector('#sess:not([hidden])'); page.click('#sess [data-load]'); time.sleep(1.0)
+    page.click('#b-menu'); page.wait_for_selector('#sess:not([hidden])'); page.click('#sess [data-load]'); time.sleep(1.0)
     check('セッションを読み込める', page.evaluate(S + '.decks[2].src.id') == 'm3')
 
     # 落ちて残った録音は、次に開いたとき棚へ
