@@ -7,7 +7,7 @@ import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
 import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob, cancelPreview } from './edit.js';
 import { initDub, openDub, dubState, resolveDest, fileName } from './dub.js';
 
-export const VERSION = 'field-0.7.3';
+export const VERSION = 'field-0.7.4';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();
@@ -374,7 +374,8 @@ const YELLOW = [
 function cassetteSvg(take, i) {
   const y = Object.assign({}, YELLOW[Math.min(3, Math.floor((take.degrade || 0) / 30))]);
   if (take.mode === 'phone' && !y.stain) y.label = '#CFE0EA'; // 留守電テープは青みのラベル
-  const stripe = take.mode === 'phone' ? '#6C93B8' : '#E8913A';
+  if (take.mode === 'loop' && !y.stain) y.label = '#E3EAD6'; // LOOP で録ったテープは緑がかったラベル
+  const stripe = take.mode === 'phone' ? '#6C93B8' : take.mode === 'loop' ? '#8FBF7A' : '#E8913A';
   const s1x = 30 + (i * 37) % 90, s2x = 120 - (i * 23) % 60;
   return '<svg viewBox="0 0 169 104" aria-hidden="true">' +
     '<rect x="1" y="1" width="167" height="102" rx="8" fill="#2E2B27" stroke="#45413A" stroke-width="1.5"/>' +
@@ -393,13 +394,13 @@ let shelfSeq = 0;
 async function renderShelf() {
   const my = ++shelfSeq;
   const takes = (await listTakes()).filter((t) => t.status === 'done')
-    .filter((t) => S.filter === 'all' || (S.filter === 'fresh' ? !t.worked : t.worked));
+    .filter((t) => S.filter === 'all' || (S.filter === 'loop' ? t.mode === 'loop' : t.mode !== 'loop' && (S.filter === 'fresh' ? !t.worked : t.worked)));
   if (my !== shelfSeq) return; // 新しい描画が始まっていたら捨てる
   const box = $('shelf');
   box.innerHTML = takes.map((t, i) =>
     '<button class="tapebtn" data-id="' + esc(t.id) + '" aria-label="' + esc(t.code + ' ' + (t.memo || 'メモなし')) + '">' + cassetteSvg(t, i) +
     '<span class="memo">' + esc(t.memo || '(メモなし)') + '</span>' +
-    '<span class="meta">' + fmtStamp(t.createdAt) + (t.mode === 'phone' ? '・端末の色' : '') + (t.markers.length ? '・印 ' + t.markers.length : '') + (t.recovered ? '・復元' : '') + '</span></button>'
+    '<span class="meta">' + fmtStamp(t.createdAt) + (t.mode === 'phone' ? '・端末の色' : t.mode === 'loop' ? '・LOOP' : '') + (t.markers.length ? '・印 ' + t.markers.length : '') + (t.recovered ? '・復元' : '') + '</span></button>'
   ).join('');
   $('shelf-empty').hidden = takes.length > 0;
   box.querySelectorAll('.tapebtn').forEach((b) => { b.onclick = () => openEdit(b.dataset.id); });

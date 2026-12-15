@@ -21,7 +21,9 @@ export function nextCode(existingCodes, d) {
 // 棚に出す短い名前: FR_1214_003
 export function shortCode(code) {
   const m = /^FR_\d{4}(\d{4})_(\d+)$/.exec(code || '');
-  return m ? 'FR_' + m[1] + '_' + m[2] : (code || '');
+  if (m) return 'FR_' + m[1] + '_' + m[2];
+  const l = /^LP_\d{4}(\d{4})_(\d+)_(\w+)$/.exec(code || ''); // LOOP の録音: LP_1215_001 mix
+  return l ? 'LP_' + l[1] + '_' + l[2] + ' ' + l[3] : (code || '');
 }
 
 export function fmtTime(sec) {

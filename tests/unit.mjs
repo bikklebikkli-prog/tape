@@ -52,5 +52,31 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
   check('オフライン用の一覧に漏れがない', missing.length === 0, missing);
 }
 
+// LOOP: 版とキャッシュ名、自分のファイルと、使っている FIELD の部品がすべて一覧にあるか
+{
+  const base = new URL('../loop/', import.meta.url);
+  const sw = readFileSync(new URL('sw.js', base), 'utf8');
+  const main = readFileSync(new URL('main.js', base), 'utf8');
+  check('LOOP: キャッシュ名 = 版', /const CACHE = '([^']+)'/.exec(sw)[1] === /export const VERSION = '([^']+)'/.exec(main)[1]);
+  const listed = new Set(JSON.parse('[' + /const FILES = \[([\s\S]*?)\]/.exec(sw)[1].replace(/'/g, '"') + ']'));
+  const root = base.pathname;
+  const walk = (d) => readdirSync(d).flatMap((n) => statSync(d + n).isDirectory() ? walk(d + n + '/') : [(d + n).slice(root.length)]);
+  const missing = walk(root).filter((f) => f !== 'sw.js' && !listed.has(f));
+  // import をたどって、FIELD 側の部品も
+  const seen = new Set(), todo = ['main.js', 'lib/library.js'];
+  while (todo.length) {
+    const f = todo.pop();
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const src = readFileSync(new URL(f, base), 'utf8');
+    for (const m of src.matchAll(/(?:from|import)\s*\(?\s*'(\.[^']+)'/g)) {
+      const rel = new URL(m[1], new URL(f, base)).pathname, r = rel.startsWith(root) ? rel.slice(root.length) : '../' + rel.slice(new URL('../', base).pathname.length);
+      todo.push(r);
+    }
+  }
+  for (const f of seen) if (!listed.has(f)) missing.push(f);
+  check('LOOP: オフライン用の一覧に漏れがない(FIELD の部品も)', missing.length === 0, missing);
+}
+
 console.log(fails ? `\n${fails} 件失敗` : '\n全て合格');
 process.exit(fails ? 1 : 0);

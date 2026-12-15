@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#111110">
+<title>LOOP</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- 演奏画面 -->
+  <section id="play" class="screen">
+    <header class="bar">
+      <a class="key back" id="b-field" href="../field/" aria-label="FIELD に戻る">‹ FIELD</a>
+      <button class="key rec" id="b-rec" aria-label="録音(タップで開始、長押しで止める)"><span class="dot"></span><span class="ring"></span>REC</button>
+      <div class="flip lcd" id="b-time" aria-label="録音の経過時間"><span>0</span><span>0</span><i>:</i><span>0</span><span>0</span></div>
+      <svg class="recreel" id="b-reel" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="#2B2520" stroke="#55504A"/><g id="b-reel-g"><circle cx="16" cy="16" r="4" fill="#EDE6D6"/><path d="M16 4v8M16 20v8M4 16h8M20 16h8" stroke="#EDE6D6" stroke-width="2"/></g></svg>
+      <div class="strip lcd" id="b-fb" role="slider" tabindex="0" aria-label="吸い込みのフィードバック量"><b>吸い込み</b><span class="v">70%</span><div class="fill"></div></div>
+      <div class="strip lcd" id="b-vol" role="slider" tabindex="0" aria-label="全体の音量"><b>音量</b><span class="v">90%</span><div class="fill"></div></div>
+      <button class="key" id="b-sess" aria-label="セッション(保存・読み込み・設定)">セッション</button>
+    </header>
+    <div class="decks" id="decks"></div>
+  </section>
+
+  <!-- 素材選択画面 -->
+  <section id="pick" class="screen" hidden>
+    <div class="pick-left">
+      <div class="chips" id="p-chips">
+        <button class="chip on" data-f="all">すべて</button><button class="chip" data-f="raw">録りたて</button><button class="chip" data-f="worked">加工済み</button><button class="chip" data-f="loop">ループ</button>
+      </div>
+      <div class="plist" id="p-list"></div>
+      <p class="muted" id="p-empty" hidden>FIELD の棚にカセットがありません。<br>先に FIELD で録ってください。</p>
+    </div>
+    <div class="pick-right">
+      <div class="phead"><b id="p-title">デッキ1に入れる素材</b><button class="key x" id="p-close" aria-label="戻る">×</button></div>
+      <div class="pwave-wrap">
+        <div class="pwave" id="p-wave"><div class="sel" id="p-sel"></div><div class="ph" id="p-ph" hidden></div></div>
+        <div class="pband" id="p-band" aria-label="区間のつまみ。帯のどこを引いても近い方が動く"><div class="htab" id="p-hl">始</div><div class="htab" id="p-hr">終</div></div>
+      </div>
+      <div class="prow">
+        <span class="lcd mono plen" id="p-len">—</span>
+        <div class="seg pick2" id="p-pick"><button data-p="0" class="on">始</button><button data-p="1">終</button></div>
+        <button class="key sm" data-d="-1" aria-label="1秒戻す">«</button><button class="key sm" data-d="-0.1" aria-label="0.1秒戻す">‹</button><button class="key sm" data-d="0.1" aria-label="0.1秒進める">›</button><button class="key sm" data-d="1" aria-label="1秒進める">»</button>
+      </div>
+      <div class="prow">
+        <button class="key" id="p-play">PLAY</button>
+        <button class="key main" id="p-load" disabled>デッキ1に入れる</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 詳細(デッキの長押し) -->
+  <div class="sheet" id="sheet" hidden role="dialog" aria-label="ループの詳細"></div>
+  <!-- セッション -->
+  <div class="sheet wide" id="sess" hidden role="dialog" aria-label="セッション"></div>
+
+  <!-- はじめのタップ(音を出すには一度触る必要がある) -->
+  <div class="cover" id="start"><div><b>LOOP</b><p>4本のテープループ</p><button class="key main" id="start-go">タップして始める</button><p class="muted" id="start-note"></p></div></div>
+  <!-- 縦向きのとき -->
+  <div class="rotate" aria-live="polite"><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="20" y="8" width="24" height="48" rx="4" fill="none" stroke="#EDEAE3" stroke-width="3"/></svg><b>横にしてください</b><span id="rot-rec"></span></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

@@ -57,7 +57,7 @@ export async function openEdit(id, over) {
   E.fx = true;
   setChain(E.chain); invalidatePreview(); drawFx(); chainStatus('');
   $('e-memo').value = take.memo || '';
-  $('e-meta').textContent = take.code + '・' + fmtLen(sec(take.frames)) + '・' + (take.mode === 'phone' ? '端末の色' : '素材') +
+  $('e-meta').textContent = take.code + '・' + fmtLen(sec(take.frames)) + '・' + (take.mode === 'phone' ? '端末の色' : take.mode === 'loop' ? 'LOOP の録音' : '素材') +
     (take.parent ? '・加工済み' : '') + (take.recovered ? '・復元' : '');
   E.peaks = await getPeaks(id);
   E.takesList = (await listTakes()).filter((x) => x.status === 'done');
