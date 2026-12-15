@@ -178,6 +178,26 @@ check('重ねる3層: 長さ同じ・大きさが極端に変わらない', y[0]
 y = S.layer(noise(3), pp, ctx(3));
 check('ずれるループ: 指定の長さ(10秒)', y[0].length === sr * 10 && finite(y));
 
+// ---------- やまびこ(ディレイ)に聞こえないこと ----------
+// 0.5秒の位置に1回だけ打つ音。出力で、ほかの時間に同じような山が出ないか
+{ const imp = [new Float32Array(sr * 3)]; for (let i = 0; i < 480; i++) imp[0][sr / 2 + i] = Math.sin(Math.PI * i / 480) * 0.8 * (1 - i / 480);
+  const env = (x) => { const e = []; for (let i = 0; i + 480 <= x.length; i += 480) e.push(rms(x, i, i + 480)); return e; };
+  // ヒスなどの床を引いて、ほかの時間にとがった山があるかを見る
+  const echo = (y, a, b) => { const e = env(y[0]), m = Math.max(...e), out = [], o = []; e.forEach((v, k) => { const t = k * 0.01; if (t < a || t > b) out.push(v); });
+    const fl = out.slice().sort((p, q) => p - q)[Math.floor(out.length / 2)] || 0; return (Math.max(...out) - fl) / Math.max(1e-9, m - fl); };
+  [pp, sd] = R('tape', { tape: 'c90', degrade: 90 });
+  let y2 = M.tape(imp, pp, ctx(sd));
+  check('テープ 劣化90: やまびこが出ない(ほかの時間は -20dB 以下)', echo(y2, 0.45, 0.62) < 0.1, echo(y2, 0.45, 0.62).toFixed(3));
+  [pp, sd] = R('tape', { tape: 'pico', degrade: 100, hiss: 0 }); // ヒスの揺れと区別するため、ヒスだけ切って見る
+  y2 = M.tape(imp, pp, ctx(sd));
+  check('極小カセット 劣化100: やまびこが出ない', echo(y2, 0.45, 0.62) < 0.1, echo(y2, 0.45, 0.62).toFixed(3));
+  [pp, sd] = R('layer', {});
+  y2 = S.layer(imp, pp, ctx(sd));
+  check('重ねる(標準): 打った音がほかの時間にくり返されない', echo(y2, 0.2, 1.0) < 0.3, echo(y2, 0.2, 1.0).toFixed(3));
+  [pp, sd] = R('layer', { layers: 4, speedSpread: 1, blur: 1 });
+  y2 = S.layer(imp, pp, ctx(sd));
+  check('重ねる(4層・最大): くり返されない', echo(y2, 0.1, 1.2) < 0.3, echo(y2, 0.1, 1.2).toFixed(3)); }
+
 export { sine, noise, ctx, rms, freq, peak, finite, P, check, time };
 if (process.argv[2] !== 'lib') {
   if (globalThis.__more) await globalThis.__more();

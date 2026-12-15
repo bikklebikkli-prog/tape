@@ -7,7 +7,7 @@ import { nextCode, shortCode, fmtTime, fmtLen, fmtStamp } from './lib/names.js';
 import { initEdit, openEdit, editTick, leaveEdit, editState, renderJob, cancelPreview } from './edit.js';
 import { initDub, openDub, dubState, resolveDest, fileName } from './dub.js';
 
-export const VERSION = 'field-0.7.1';
+export const VERSION = 'field-0.7.2';
 const $ = (id) => document.getElementById(id);
 
 const recorder = new Recorder();
@@ -73,8 +73,8 @@ document.querySelectorAll('.tab').forEach((t) => { t.onclick = () => go(t.datase
 
 // ---------- 録る ----------
 const MODE_VIEW = {
-  mat: { label: '#EDE6D6', stripe: '#E8913A', name: '素材 · ノーマルテープ(音声処理なし)' },
-  phone: { label: '#CFE0EA', stripe: '#6C93B8', name: '端末の色 · 留守電テープ(スマホの処理あり)' }
+  mat: { label: '#EDE6D6', stripe: '#E8913A', name: '素材 · ノーマルテープ' },
+  phone: { label: '#CFE0EA', stripe: '#6C93B8', name: '端末の色 · 留守電テープ' }
 };
 function setMode(mode) {
   if (S.phase !== 'idle') return;
@@ -331,7 +331,6 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // メーターと時間の表示(必要なときだけ動かす)
-const needle = $('vu-needle');
 let ticking = false, lastSlow = 0;
 function kick() { if (!ticking) { ticking = true; requestAnimationFrame(tick); } }
 function tick(now) {
@@ -341,13 +340,9 @@ function tick(now) {
     if (rec) { $('rec-time').textContent = fmtTime(recorder.elapsed()); if (S.session.marks.length) renderMarks(); }
   }
   const editing = editTick();
-  const db = 20 * Math.log10(S.level || 1e-6);
-  const target = rec ? Math.max(-48, Math.min(42, -48 + ((db + 40) / 43) * 88)) : -48;
-  S.needle += (target - S.needle) * 0.18;
-  needle.style.transform = 'rotate(' + S.needle.toFixed(1) + 'deg)';
   S.level *= 0.9;
   if (rec) meters(now);
-  if (S.phase !== 'idle' || player.playing() || editing || S.needle > -47.6) requestAnimationFrame(tick);
+  if (S.phase !== 'idle' || player.playing() || editing) requestAnimationFrame(tick);
   else ticking = false;
 }
 recorder.onLevel = (lv) => {

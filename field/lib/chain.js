@@ -78,7 +78,7 @@ export const TYPES = {
       p('hf', '高域の劣化', 0, 1, null, { auto: true }),
       p('hiss', 'ヒス・ハム', 0, 1, null, { auto: true }),
       p('drop', 'ドロップアウト', 0, 1, null, { auto: true }),
-      p('print', '転写', 0, 1, null, { auto: true }),
+      p('print', '転写(前後にうすいエコー)', 0, 1, null, { auto: true }),
       p('stop', 'テープストップ', 0, 1, 0),
       p('gens', '世代', 1, 10, 1, { step: 1, unit: '回' }),
       b('progressive', '世代を並べる(周回ごとに崩れる)', false)
@@ -101,11 +101,14 @@ export const TYPES = {
     ]
   },
   layer: {
-    kind: 'struct', label: '重ねる', main: 'spread', xy: ['spread', 'speedSpread'], seeded: true,
+    // 同じ音を時間でずらすとディレイに聞こえる。層ごとに速さ・向き・にじみを変えて「重なり」にする
+    kind: 'struct', label: '重ねる', main: 'speedSpread', xy: ['speedSpread', 'blur'], seeded: true,
     params: [
       p('layers', '層の数', 2, 4, 3, { step: 1, unit: '層' }),
-      p('spread', 'ずらし', 0, 1, 0.3),
-      p('speedSpread', '速度の違い', 0, 1, 0.2),
+      p('speedSpread', '層の違い(速さ・高さ)', 0, 1, 0.5),
+      p('blur', 'にじみ(輪郭を溶かす)', 0, 1, 0.5),
+      b('mixRev', '逆回しを混ぜる', false),
+      p('spread', '始まりのずらし', 0, 1, 0),
       p('gainFall', '奥の層の小ささ', 0, 1, 0.3),
       b('erase', '消し残り(古い層ほど薄くこもる)', false),
       b('drift', '移ろい(層ごとにゆっくり変わる)', false),
@@ -160,10 +163,11 @@ export function fmtVal(q, v) {
 // ---------- 媒体: 劣化度から各要素へ(テープの種類ごとに効き方を変える) ----------
 // 各要素は 0〜1。w は劣化度に対する効きの強さ、base は劣化度0でも残る分
 const PROFILES = {
-  pico: { sat: [0.15, 1.0], wow: [0.1, 0.9], flutter: [0.15, 1.0], hf: [0.35, 0.65], hiss: [0.2, 0.8], drop: [0.05, 0.6], print: [0, 0.2], hp: 180, delay: 0.4 },
-  micro: { sat: [0.1, 0.6], wow: [0.05, 0.6], flutter: [0.2, 0.9], hf: [0.45, 0.5], hiss: [0.2, 0.7], drop: [0.05, 0.5], print: [0, 0.3], hp: 300, delay: 0.6 },
-  answer: { sat: [0.1, 0.7], wow: [0.1, 0.9], flutter: [0.1, 0.5], hf: [0.5, 0.45], hiss: [0.1, 0.5], drop: [0.1, 0.9], print: [0.05, 0.4], hp: 350, delay: 0.8 },
-  c90: { sat: [0.05, 0.7], wow: [0.05, 0.7], flutter: [0.05, 0.5], hf: [0.05, 0.6], hiss: [0.1, 0.6], drop: [0.02, 0.8], print: [0.05, 0.9], hp: 40, delay: 1.4 }
+  // 揺れは控えめ(大きいとコーラスやディレイのように聞こえる)。転写(前後のエコー)は自動ではかけない
+  pico: { sat: [0.15, 1.0], wow: [0.04, 0.4], flutter: [0.08, 0.5], hf: [0.35, 0.65], hiss: [0.2, 0.8], drop: [0.05, 0.6], print: [0, 0], hp: 180, delay: 0.4 },
+  micro: { sat: [0.1, 0.6], wow: [0.02, 0.3], flutter: [0.1, 0.45], hf: [0.45, 0.5], hiss: [0.2, 0.7], drop: [0.05, 0.5], print: [0, 0], hp: 300, delay: 0.6 },
+  answer: { sat: [0.1, 0.7], wow: [0.04, 0.45], flutter: [0.05, 0.3], hf: [0.5, 0.45], hiss: [0.1, 0.5], drop: [0.1, 0.9], print: [0, 0], hp: 350, delay: 0.8 },
+  c90: { sat: [0.05, 0.7], wow: [0.02, 0.3], flutter: [0.03, 0.3], hf: [0.05, 0.6], hiss: [0.1, 0.6], drop: [0.02, 0.8], print: [0, 0], hp: 40, delay: 1.4 }
 };
 export function tapeAuto(tape, degrade) {
   const pr = PROFILES[tape] || PROFILES.c90, d = Math.max(0, Math.min(100, degrade)) / 100;

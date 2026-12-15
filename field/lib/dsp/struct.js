@@ -1,5 +1,6 @@
 // 構成(紫): 切る(カットアップ・カイト・引き裂き)と、重ねる
 import { rng, resample, biquad, smoothNoise, planesOf, lenOf, edgeFade, concat, slicePlanes } from './util.js';
+import { stretch, pitch } from './time.js';
 
 // ---------- 切る ----------
 // カイトの並び: 断片を放り投げ、落ちた順に並べる。強さ 0 でほぼ元の順、1 でバラバラ
@@ -67,16 +68,27 @@ export function cut(planes, P, ctx) {
 }
 
 // ---------- 重ねる ----------
+// 同じ音を時間だけずらすとディレイ(やまびこ)に聞こえるので、層ごとに
+// 速さ(高さ)を変え、ひとつおきに逆回しにし、輪郭をにじませて「重なった層」にする
 export function layer(planes, P, ctx) {
   const { sr } = ctx, n = lenOf(planes), C = planes.length, r = ctx.rng;
   const L = Math.max(2, Math.min(4, Math.round(P.layers)));
   const outLen = Math.min(ctx.maxOut, P.phase ? Math.round(P.outLen * sr) : n);
   const out = planesOf(C, outLen);
+  const diff = P.speedSpread == null ? 0.5 : P.speedSpread, blur = P.blur == null ? 0 : P.blur;
   let g2 = 0;
   for (let k = 0; k < L; k++) {
     let gain = Math.pow(1 - P.gainFall * 0.9, k);
-    const speed = k === 0 ? 1 : Math.pow(2, ((r() * 2 - 1) * P.speedSpread * 6) / 12); // 最大 ±半オクターブ
-    let lay = Math.abs(speed - 1) > 1e-3 ? resample(planes, speed) : planes.map((x) => x.slice());
+    // 上の層と下の層を交互に(±最大7半音)。同じ高さが重ならないよう少しばらす
+    const semis = k === 0 ? 0 : (k % 2 ? 1 : -1) * (0.4 + 0.6 * r()) * diff * 7;
+    // 高さだけ変えて、長さはそろえる(時間がずれていかない → やまびこにならない)
+    let lay = Math.abs(semis) > 0.05 ? pitch(planes, { mode: 'indep', speed: 1, pitch: semis }, { sr, rng: r, progress: () => {}, maxOut: n + sr }) : planes.map((x) => x.slice());
+    if (lenOf(lay) > n) lay = lay.map((x) => x.slice(0, n));
+    if (k > 0 && P.mixRev && k % 2 === 1) lay = lay.map((x) => x.reverse());
+    // にじみ: 位相をばらして輪郭(アタック)を溶かす。くり返しが「やまびこ」に聞こえなくなる
+    if (k > 0 && blur > 0.01 && lenOf(lay) > 64) {
+      lay = stretch(lay, { factor: 1, win: 0.04 + blur * 0.36, maxLen: 1e9 }, { sr, rng: r, progress: () => {}, maxOut: lenOf(lay) });
+    }
     // 消し残り: 古い層ほど薄く、こもる
     if (P.erase && k > 0) {
       gain *= Math.pow(0.6, k);
@@ -85,12 +97,13 @@ export function layer(planes, P, ctx) {
     if (!lenOf(lay)) continue;
     // ずれるループ: 層ごとに少しずつ長さの違うループ(継ぎ目は短くフェード)
     if (P.phase) lay = lay.map((x) => x.slice(0, Math.max(64, Math.round(x.length * (1 - k * 0.07)))));
-    const ln = lenOf(lay), loopLen = ln;
+    const ln = lenOf(lay);
     edgeFade(lay, Math.round(sr * 0.01));
-    const off = Math.round((k * P.spread * n) / L);
+    const off = k === 0 || !P.spread ? 0 : Math.floor(r() * P.spread * ln); // 始まりのずらし(規則的にしない)
     const drift = P.drift ? smoothNoise(r, sr, 0.12 + r() * 0.1) : null;
     for (let i = 0; i < outLen; i++) {
-      const j = P.phase ? (i + off) % loopLen : (i - off + ln * 4) % ln; // ずらして、はみ出した分は頭に回す
+      const j = P.phase ? (i + off) % ln : i < ln ? (i + off) % ln : -1;
+      if (j < 0) break;
       const gg = gain * (drift ? 0.65 + 0.35 * drift() : 1);
       for (let c = 0; c < C; c++) out[c][i] += lay[c][j] * gg;
     }

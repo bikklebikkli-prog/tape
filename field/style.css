@@ -72,11 +72,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .mscale { position: relative; height: 11px; margin: 0 42px 0 18px; font-size: 8px; color: rgba(28,32,23,.7); }
 .mscale span { position: absolute; transform: translateX(-50%); }
 /* 窓: カセットと VU */
-.window-row { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 12px; background: linear-gradient(#141312, #1E1C19); border: 1px solid #2E2B27; }
-.window-row .cassette-big { flex: 1; min-width: 0; container-type: inline-size; }
-.window-row .lbl-code { font-size: 7.5cqw; } .window-row .lbl-tape { font-size: 5cqw; } .window-row .lbl-side { font-size: 5.5cqw; }
-.window-row .vu { width: 128px; height: 66px; }
-.window-row .needle { left: 63px; top: 10px; height: 50px; transform-origin: 1px 50px; }
+.window-row { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: linear-gradient(#141312, #1E1C19); border: 1px solid #2E2B27; }
+.window-row .cassette-big { flex: 1; min-width: 0; max-width: 340px; container-type: inline-size; }
+/* ラベルの文字は大きく(録っている番号とテープの種類が読めるように) */
+.window-row .lbl-code { font-size: 7.6cqw; top: 12.5%; letter-spacing: -.01em; }
+.window-row .lbl-tape { font-size: 5.2cqw; top: 27.5%; font-weight: 600; color: #3A3732; white-space: nowrap; }
+.window-row .lbl-side { font-size: 5.5cqw; left: 88%; top: 13%; }
 .vu { position: relative; width: 150px; height: 76px; border-radius: 8px; background: #EDE2C4; overflow: hidden; flex: none; }
 .vu svg { position: absolute; inset: 0; width: 100%; height: 100%; font-family: ui-monospace, monospace; }
 .needle { position: absolute; left: 74px; top: 12px; width: 2px; height: 58px; background: #1A1917; transform-origin: 1px 58px; transform: rotate(-48deg); will-change: transform; }
@@ -115,7 +116,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .spin .reel, .led.armed, .key.rec.armed .dot, .led.clip { animation: none; }
 }
-@media (max-height: 740px) { .window-row .vu { width: 104px; height: 54px; } .window-row .needle { left: 51px; height: 40px; transform-origin: 1px 40px; } .counter { font-size: 32px; } }
+@media (max-height: 740px) { .window-row .cassette-big { max-width: 260px; } .counter { font-size: 32px; } }
 
 /* 棚 */
 .chips { display: flex; gap: 8px; }

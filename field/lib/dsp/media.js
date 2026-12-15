@@ -39,7 +39,7 @@ function generation(planes, P, ctx, g, progress) {
   // ---- 揺れ(遅い揺れ・速い揺れ・ランダム)は左右で共通 ----
   const wowNoise = smoothNoise(r, sr, 0.7), flutNoise = smoothNoise(r, sr, 9);
   const wowF = 0.4 + r() * 0.8, flutF = 6 + r() * 5, ph0 = r() * 6.28, ph1 = r() * 6.28;
-  const wowDepth = wow * 0.006 * sr, flutDepth = flut * 0.0004 * sr; // 最大 6ms と 0.4ms のゆらぎ
+  const wowDepth = wow * 0.0025 * sr, flutDepth = flut * 0.00025 * sr; // 最大 2.5ms と 0.25ms のゆらぎ(テープらしい範囲)
   // ゆらぎは先に作って、左右で共有する
   const mod = new Float32Array(n), moving = wowDepth + flutDepth > 0.01;
   if (moving) {
