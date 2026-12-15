@@ -138,6 +138,28 @@ with sync_playwright() as p:
     check('2本の指で2本のフェーダーを同時に下げられる', v0 < 0.6 and v1 < 0.6, (v0, v1))
     dbl('#d0 .fader'); dbl('#d1 .fader')
 
+    # フェーダーを一番下にしても、画面の下の端(アプリ切り替えのジェスチャー)から離れている
+    cap = page.locator('#d2 .fader .cap').bounding_box()
+    page.mouse.move(cap['x'] + 20, cap['y'] + 10); page.mouse.down(); page.mouse.move(cap['x'] + 20, cap['y'] + 400, steps=8); page.mouse.up()
+    cap = page.locator('#d2 .fader .cap').bounding_box()
+    check('一番下のフェーダーは画面の下端から32px以上離れている', 393 - (cap['y'] + cap['height']) >= 32, 393 - (cap['y'] + cap['height']))
+    dbl('#d2 .fader')
+    # パン: 引いて左右、中央で吸着、ダブルタップで中央
+    check('パンの初期値は L1 が少し左', page.text_content('#d0 [data-k="pan"] .kv') == 'L35')
+    drag('#d0 [data-k="pan"]', 0, -100, steps=10, pause=0.2)
+    v = page.evaluate(S + '.decks[0].pan')
+    check('パンを上に引くと右へ', v > 0.5, v)
+    dbl('#d0 [data-k="pan"]'); time.sleep(0.1)
+    check('パンはダブルタップで中央(C)', page.evaluate(S + '.decks[0].pan') == 0 and page.text_content('#d0 [data-k="pan"] .kv') == 'C')
+    # 全体の停止/再生: テープが減速して止まり、再生で走り出す
+    page.click('#b-play'); time.sleep(0.15)
+    sp_mid = page.evaluate(S + '.eng.speed[0]')
+    time.sleep(0.8)
+    check('停止で全部のテープが止まる(いきなりではなく減速して)', 0.05 < sp_mid < 1 and all(abs(x) < 0.01 for x in page.evaluate(S + '.eng.speed')), (sp_mid, page.evaluate(S + '.eng.speed')))
+    check('ボタンは「再生」に変わる', page.text_content('#b-play .lbl') == '再生')
+    page.click('#b-play'); time.sleep(0.8)
+    check('再生でまた走り出す', abs(page.evaluate(S + '.eng.speed[0]') - 1) < 0.02 and page.text_content('#b-play .lbl') == '停止', page.evaluate(S + '.eng.speed[0]'))
+
     # ミュート
     page.click('#d2 [data-a="mute"]'); time.sleep(0.4)
     check('ミュートで暗くなり音が消える', 'muted' in page.get_attribute('#d2', 'class') and page.evaluate(S + '.eng.peak[2]') < 0.01)

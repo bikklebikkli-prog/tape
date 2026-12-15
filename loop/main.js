@@ -7,16 +7,17 @@ import { tapeAuto, tapeProfile } from '../field/lib/chain.js';
 import { shortCode } from '../field/lib/names.js';
 import { resample } from '../field/lib/dsp/util.js';
 
-export const VERSION = 'loop-0.2.2';
+export const VERSION = 'loop-0.3.0';
 const $ = (id) => document.getElementById(id);
 const COLORS = ['#E8913A', '#F2D04B', '#8FBF7A', '#C9A8F0'];
 const TAPES = [['pico', '極小カセット'], ['micro', 'マイクロカセット'], ['answer', '留守電テープ'], ['c90', 'すり切れC90']];
 const W_REF = Math.PI; // 速度1のとき、リールは1秒に半回転
+const PAN = [-0.35, -0.15, 0.15, 0.35]; // パンの初期値: L1・L2 は少し左、L3・L4 は少し右
 const REC_MAX = 600;   // 秒。1回の録音の最長
 
-const blankDeck = () => ({ src: null, name: '', seconds: 0, speedSet: 1, vol: 0.8, mute: false, degrade: 0, tape: 'c90', gen: 0 });
+const blankDeck = (i = 0) => ({ src: null, name: '', seconds: 0, speedSet: 1, vol: 0.8, pan: PAN[i] ?? 0, mute: false, degrade: 0, tape: 'c90', gen: 0 });
 const S = {
-  decks: Array.from({ length: 4 }, blankDeck), master: 0.9, fb: 0.7, absorb: -1, stemsPre: false, stemsShelf: true,
+  decks: [0, 1, 2, 3].map((i) => blankDeck(i)), stopped: false, master: 0.9, fb: 0.7, absorb: -1, stemsPre: false, stemsShelf: true,
   started: false, ctx: null, node: null, eng: { pos: [0, 0, 0, 0], speed: [0, 0, 0, 0], peak: [0, 0, 0, 0], dirty: [false, false, false, false] },
   angle: [[0, 0], [0, 0], [0, 0], [0, 0]], rec: null, pick: null
 };
@@ -105,9 +106,10 @@ function pushDeck(i) {
   const d = S.decks[i];
   send({ type: 'set', i, key: 'speedSet', value: d.speedSet });
   send({ type: 'set', i, key: 'vol', value: d.vol });
-  send({ type: 'set', i, key: 'pan', value: PAN[i] });
+  send({ type: 'set', i, key: 'pan', value: d.pan ?? PAN[i] });
   send({ type: 'set', i, key: 'mute', value: d.mute });
   send({ type: 'set', i, key: 'inMix', value: true });
+  if (S.stopped) send({ type: 'gesture', i, mode: 'hold' }); // 全体が止まっているあいだに入れた素材も止めておく
   pushTape(i);
 }
 function pushTape(i) {
@@ -118,7 +120,6 @@ function pushMaster() { send({ type: 'master', value: { master: S.master, fb: S.
 
 // ---------- 卓のチャンネルを描く ----------
 // 1本 = 名前ラベル(長押しで素材・テープ) / 見るだけのテープ窓 / 速さ・劣化のツマミ / M・吸 / フェーダー
-const PAN = [-0.35, -0.15, 0.15, 0.35]; // L1・L2 は少し左、L3・L4 は少し右
 const SNAPS = [-1, 0, 1];
 const VOL_DEF = 0.8;
 const volOf = (p) => 1.2 * p * p;                  // フェーダーの位置 → 音量(耳で自然に変わるよう2乗)
@@ -126,7 +127,8 @@ const posOf = (v) => Math.sqrt(Math.max(0, v) / 1.2);
 const A0 = -135, A1 = 135;                         // ツマミの回る範囲(度)
 const KNOB = {
   spd: { min: -2, max: 2, perPx: 4 / 260, home: 1, mid: 0 },
-  deg: { min: 0, max: 100, perPx: 100 / 200, home: 0, mid: 0 }
+  deg: { min: 0, max: 100, perPx: 100 / 200, home: 0, mid: 0 },
+  pan: { min: -1, max: 1, perPx: 2 / 200, home: 0, mid: 0 }
 };
 function knobSvg(color) {
   return '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" fill="#2A2724" stroke="#0E0D0C" stroke-width="2"/>' +
@@ -152,6 +154,7 @@ function deckHtml(i) {
     '<div class="body"><div class="ctrl">' +
       '<div class="knob" data-k="spd" role="slider" tabindex="0" aria-label="' + n + ' 速さ(上下か左右に引く、ダブルタップで×1)">' + knobSvg(COLORS[i]) + '<span class="kt"><small>速さ ↕</small><b class="kv mono"></b></span></div>' +
       '<div class="knob" data-k="deg" role="slider" tabindex="0" aria-label="' + n + ' 劣化(ダブルタップで0)">' + knobSvg('#C8B98A') + '<span class="kt"><small>劣化 ↕</small><b class="kv mono"></b></span></div>' +
+      '<div class="knob sm" data-k="pan" role="slider" tabindex="0" aria-label="' + n + ' パン(ダブルタップで中央)">' + knobSvg('#9FB7C8') + '<span class="kt"><small>パン ↕</small><b class="kv mono"></b></span></div>' +
       '<div class="row"><button class="key mute" data-a="mute" aria-pressed="false" aria-label="' + n + ' ミュート">M</button>' +
       '<button class="key abs" data-a="abs" aria-pressed="false" aria-label="押しているあいだ ' + n + ' にほかの音を吸い込む">吸う<small>押す間</small></button></div>' +
     '</div><div class="fader" role="slider" tabindex="0" aria-label="' + n + ' 音量(ダブルタップで標準)"><div class="slot"></div><div class="unity"></div><div class="cap"></div></div></div>' +
@@ -175,6 +178,11 @@ function drawDeck(i) {
   ks.classList.toggle('snap', SNAPS.includes(d.speedSet));
   ks.setAttribute('aria-valuetext', d.speedSet.toFixed(2));
   kd.querySelector('.kv').textContent = Math.round(d.degrade);
+  const kp = el.querySelector('[data-k="pan"]'), pn = d.pan ?? PAN[i];
+  drawKnob(kp, 'pan', pn);
+  kp.querySelector('.kv').textContent = Math.abs(pn) < 0.005 ? 'C' : (pn < 0 ? 'L' : 'R') + Math.round(Math.abs(pn) * 100);
+  kp.classList.toggle('snap', Math.abs(pn) < 0.005);
+  kp.setAttribute('aria-valuetext', kp.querySelector('.kv').textContent);
   kd.setAttribute('aria-valuetext', String(Math.round(d.degrade)));
   const m = el.querySelector('.mute'); m.classList.toggle('on', d.mute); m.setAttribute('aria-pressed', String(d.mute));
   const a = el.querySelector('.abs'); a.classList.toggle('on', S.absorb === i); a.setAttribute('aria-pressed', String(S.absorb === i));
@@ -239,6 +247,13 @@ function setSpeed(i, v, snap) {
   send({ type: 'set', i, key: 'speedSet', value: v });
   drawDeck(i); saveState(); kick();
 }
+function setPan(i, v) {
+  v = Math.max(-1, Math.min(1, v));
+  if (Math.abs(v) < 0.04) v = 0; // 中央で吸着
+  const d = S.decks[i];
+  if (v === 0 && (d.pan ?? 0) !== 0 && navigator.vibrate) navigator.vibrate(8);
+  d.pan = v; send({ type: 'set', i, key: 'pan', value: v }); drawDeck(i); saveState();
+}
 function setDegrade(i, v) {
   S.decks[i].degrade = Math.max(0, Math.min(100, Math.round(v)));
   pushTape(i); drawDeck(i); saveState();
@@ -246,7 +261,7 @@ function setDegrade(i, v) {
 // 指を離したことにする(画面が隠れた・読み込み・止めた): 吸を止め、引いている途中の操作も終える
 const releasers = new Set();
 function releaseAll() { for (const f of releasers) f(); heldAbs.length = 0; if (S.absorb >= 0) { S.absorb = -1; pushMaster(); drawAll(); } }
-function stopInertia(i) { for (const k of ['spd', 'deg']) if (KG[i + k]) { cancelAnimationFrame(KG[i + k]); KG[i + k] = 0; } }
+function stopInertia(i) { for (const k of ['spd', 'deg', 'pan']) if (KG[i + k]) { cancelAnimationFrame(KG[i + k]); KG[i + k] = 0; } }
 // ダブルタップ: 短いタップが2回、近い場所で、間に引く操作がないとき
 function tapper(home) {
   let last = null;
@@ -262,8 +277,8 @@ function tapper(home) {
 }
 // ツマミ: 上下か左右に引く(最初に大きく動いた向きに固定)。速さだけ、速くはじくと少し惰性で回る。ダブルタップで基準に戻す
 function bindKnob(el, i, k) {
-  const K = KNOB[k], get = () => (k === 'spd' ? S.decks[i].speedSet : S.decks[i].degrade);
-  const set = (v) => (k === 'spd' ? setSpeed(i, v, true) : setDegrade(i, v));
+  const K = KNOB[k], get = () => (k === 'spd' ? S.decks[i].speedSet : k === 'pan' ? S.decks[i].pan ?? PAN[i] : S.decks[i].degrade);
+  const set = (v) => (k === 'spd' ? setSpeed(i, v, true) : k === 'pan' ? setPan(i, v) : setDegrade(i, v));
   const dt2 = tapper(() => set(K.home));
   let g = null;
   releasers.add(() => { g = null; });
@@ -316,7 +331,7 @@ function bindKnob(el, i, k) {
   el.addEventListener('keydown', (e) => {
     const dir = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -1 : 0;
     if (!dir) return;
-    e.preventDefault(); set(get() + dir * (k === 'spd' ? 0.05 : 5));
+    e.preventDefault(); set(get() + dir * (k === 'spd' ? 0.05 : k === 'pan' ? 0.1 : 5));
   });
 }
 // フェーダー: つまみを上下に引く(相対。触っただけでは飛ばない)。ダブルタップで標準の音量
@@ -366,6 +381,7 @@ function bindDeck(i) {
   const el = $('d' + i);
   bindKnob(el.querySelector('[data-k="spd"]'), i, 'spd');
   bindKnob(el.querySelector('[data-k="deg"]'), i, 'deg');
+  bindKnob(el.querySelector('[data-k="pan"]'), i, 'pan');
   bindFader(el.querySelector('.fader'), i);
   // M は指を置いた瞬間に切り替える(ほかの指が画面にあっても効くように)
   const mb = el.querySelector('[data-a="mute"]');
@@ -422,7 +438,19 @@ function drawBar() {
   const f = document.querySelector('#sess [data-s="fb"]');
   if (f) { f.querySelector('.v').textContent = Math.round(S.fb * 100) + '%'; f.querySelector('.fill').style.width = (S.fb / 0.95) * 100 + '%'; f.setAttribute('aria-valuetext', Math.round(S.fb * 100) + '%'); }
 }
+// 全体の再生/停止: テープが止まるように減速して止まり、再生で走り出す
+function setTransport(stop) {
+  S.stopped = stop;
+  for (let i = 0; i < 4; i++) send({ type: 'gesture', i, mode: stop ? 'hold' : 'run' });
+  const b = $('b-play');
+  b.classList.toggle('stopped', stop);
+  b.querySelector('.lbl').textContent = stop ? '再生' : '停止';
+  b.setAttribute('aria-label', stop ? '全体を再生' : '全体を止める');
+  kick();
+}
 function bindBar() {
+  $('b-play').addEventListener('pointerdown', (e) => { e.preventDefault(); setTransport(!S.stopped); });
+  $('b-play').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTransport(!S.stopped); } });
   $('b-menu').onclick = () => { if ($('sess').hidden) openSess(); else $('sess').hidden = true; };
   // REC: タップで始める。止めるのは長押し(演奏中にうっかり止めないように)
   const rec = $('b-rec');
@@ -575,7 +603,7 @@ function openSheet(i) {
     else if (act.dataset.act === 'clear') {
       if (!confirm('L' + (i + 1) + ' を空にしますか?(吸い込んだ音も消えます)')) return;
       stopInertia(i); setAbsorb(i, false);
-      Object.assign(d, blankDeck()); loadSeq[i]++; send({ type: 'clear', i }); removeBuf('auto_' + i + '.f32');
+      Object.assign(d, blankDeck(i)); loadSeq[i]++; send({ type: 'clear', i }); removeBuf('auto_' + i + '.f32');
       if (S.absorb === i) { S.absorb = -1; pushMaster(); }
       sh.hidden = true; drawAll(); saveState();
     }
@@ -774,7 +802,7 @@ async function loadSession(s) {
   releaseAll(); // 読み込みのあいだに、前の吸い込み先が新しい音を書き換えないように
   for (let i = 0; i < 4; i++) { loadSeq[i]++; stopInertia(i); }
   for (let i = 0; i < 4; i++) {
-    const d = Object.assign(blankDeck(), s.state.decks[i] || {});
+    const d = Object.assign(blankDeck(i), s.state.decks[i] || {});
     S.decks[i] = d;
     const buf = d.src ? await readBuf('s_' + s.id + '_' + i + '.f32', s.rate) : null;
     if (buf) { d.seconds = buf.L.length / S.ctx.sampleRate; send({ type: 'load', i, L: buf.L, R: buf.R }, [buf.L.buffer, buf.R.buffer]); }
@@ -797,7 +825,7 @@ async function reloadFromShelf(i) {
     send({ type: 'load', i, L: buf.L, R: buf.R }, [buf.L.buffer, buf.R.buffer]);
   } catch (e) {
     toast('L' + (i + 1) + ' の素材を読めません(' + errText(e) + ')', 4000);
-    Object.assign(d, blankDeck()); loadSeq[i]++;
+    Object.assign(d, blankDeck(i)); loadSeq[i]++;
     send({ type: 'clear', i });
   }
 }
@@ -836,8 +864,8 @@ async function boot() {
     const st = await getSetting('loop:auto');
     if (st) {
       S.autoRate = st.rate || 0;
-      S.decks = (st.decks || []).slice(0, 4).map((d) => Object.assign(blankDeck(), d));
-      while (S.decks.length < 4) S.decks.push(blankDeck());
+      S.decks = (st.decks || []).slice(0, 4).map((d, i) => Object.assign(blankDeck(i), d));
+      while (S.decks.length < 4) S.decks.push(blankDeck(S.decks.length));
       S.master = 0.9; S.fb = st.fb ?? 0.7; S.absorb = -1; S.stemsPre = !!st.stemsPre; S.stemsShelf = st.stemsShelf !== false;
     }
   } catch (e) { $('start-note').textContent = 'FIELD のデータを読めません: ' + errText(e); }

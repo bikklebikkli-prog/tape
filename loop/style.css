@@ -146,3 +146,14 @@ button, a { font: inherit; color: inherit; }
 
 .cover .hint { font-size: 12px; line-height: 1.7; color: #A9A395; margin-top: 14px; }
 #p-empty .key { display: inline-grid; place-items: center; padding: 0 16px; margin-top: 8px; text-decoration: none; }
+
+/* 画面の下の端は Android のジェスチャー(アプリ切り替え)の場所なので、操作を置かない */
+#play { bottom: max(32px, env(safe-area-inset-bottom)); }
+/* 全体の再生/停止 */
+.key.play { display: flex; align-items: center; gap: 6px; width: 84px; justify-content: center; }
+.key.play .ico { width: 14px; height: 14px; background: #EDE6D6; }
+.key.play.stopped { color: #111; background: linear-gradient(#9CD08A, #6FA85E); border-color: #4E7F40; }
+.key.play.stopped .ico { width: 0; height: 0; background: none; border-left: 14px solid #111; border-top: 8px solid transparent; border-bottom: 8px solid transparent; }
+.knob.sm { max-height: 50px; }
+.knob.sm svg { max-height: 42px; }
+.knob.sm .kv { font-size: 16px; }

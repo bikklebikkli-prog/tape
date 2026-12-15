@@ -1,6 +1,6 @@
 // LOOP のオフライン用。版ごとに1つのキャッシュ。FIELD と共通の部品(データベース・棚・音の計算)も一緒に持つ
 // CACHE は main.js の VERSION と同じ値にする(テストで確認)
-const CACHE = 'loop-0.2.2';
+const CACHE = 'loop-0.3.0';
 const FILES = [
   './', 'index.html', 'style.css', 'main.js', 'manifest.webmanifest',
   'lib/engine-worklet.js', 'lib/rec-worker.js', 'lib/library.js',
